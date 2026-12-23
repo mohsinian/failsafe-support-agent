@@ -36,6 +36,14 @@ jobs:
       - run: curl --fail --silent --show-error http://localhost:8000/ready
       - run: curl --fail --silent --show-error http://localhost:9000/refunds
       - run:
+          name: Send the sample events to the running app
+          command: |
+            while IFS= read -r line || [ -n "$line" ]; do
+              curl --fail --silent --show-error -H 'Content-Type: application/json' \
+                --data-raw "$line" http://localhost:8000/webhook
+              echo
+            done < assignment/fde-data-pack/events.jsonl
+      - run:
           name: Show container logs
           command: docker compose logs
           when: on_fail
