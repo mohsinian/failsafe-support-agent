@@ -15,5 +15,6 @@ RUN useradd --system appuser
 USER appuser
 
 EXPOSE 8000
-# The host may set PORT. `exec` lets stop signals reach uvicorn directly.
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# The database is set up first: if that fails, the app does not start. The host
+# may set PORT. `exec` lets stop signals reach uvicorn directly.
+CMD ["sh", "-c", "python -m app.setup_db && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
