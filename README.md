@@ -46,18 +46,18 @@ With Docker instead, `docker compose up --build` starts the app, the mock and Po
 | `assignment/fde-data-pack/` | The client's data, byte-for-byte as received. All names and numbers are invented. |
 | `Dockerfile`, `docker-compose.yml` | One image; app, mock and database |
 | `render.yaml` | Hosting defined as code |
-| `.github/workflows/` | CI, gated deploy and rollback |
+| `.circleci/config.yml` | CI, gated deploy and rollback (CircleCI) |
 
 ## Deploy (Render and Neon)
 
 1. Create a Neon Postgres project in the Singapore region.
 2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service.
-3. Copy the app service's deploy hook into the GitHub secret `RENDER_DEPLOY_HOOK_URL`.
-4. Push to `main`. CI tests the commit, then asks Render to deploy it.
+3. In CircleCI, add this repo as a project. In the project settings, set the environment variable `RENDER_DEPLOY_HOOK_URL` to the app service's deploy hook.
+4. Push to `main`. CircleCI tests the commit, then asks Render to deploy it.
 
 **Database role.** When tables are added, the app must not connect as the database owner. Postgres skips row-level security for a table's owner, and Neon's default role can bypass it as well. Create a separate role with SQL for the app.
 
-**Rollback.** In the Actions tab, run `rollback` with the last good commit SHA, then revert the bad commit.
+**Rollback.** In CircleCI, choose Trigger Pipeline, add the parameter `rollback_sha` with the last good commit SHA, and run it. Then revert the bad commit.
 
 **Free tier limits.**
 - Services sleep after 15 minutes without traffic. Point an uptime pinger at `/health` and at the mock's `/refunds`.

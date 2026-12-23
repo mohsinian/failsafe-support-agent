@@ -1,0 +1,89 @@
+version: 2.1
+
+# To roll back: trigger a pipeline by hand and set rollback_sha to the last good
+# commit. Revert the bad commit afterwards, or the next push deploys it again.
+parameters:
+  rollback_sha:
+    type: string
+    default: ""
+
+jobs:
+  test:
+    docker:
+      - image: cimg/python:3.11
+    steps:
+      - checkout
+      - run: pip install -r requirements-dev.txt
+      - run: pytest
+      # TODO: run the evaluation suite here once it exists, so a failing
+      # evaluation blocks the deploy below.
+
+  # Builds the image and checks the whole stack starts. Docker needs a full VM.
+  stack:
+    machine:
+      image: ubuntu-2604:current
+    steps:
+      - checkout
+      - run: docker compose up --build --detach --wait
+      - run: curl --fail --silent --show-error http://localhost:8000/ready
+      - run: curl --fail --silent --show-error http://localhost:9000/refunds
+      - run:
+          name: Show container logs
+          command: docker compose logs
+          when: on_fail
+
+  # Only the app is deployed: redeploying the mock would wipe its refund history.
+  deploy:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - run:
+          name: Ask Render to deploy this commit
+          command: |
+            if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+              echo "RENDER_DEPLOY_HOOK_URL is not set, so nothing was deployed."
+              exit 0
+            fi
+            curl --fail --silent --show-error "$RENDER_DEPLOY_HOOK_URL&ref=$CIRCLE_SHA1"
+
+  rollback:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - run:
+          name: Ask Render to deploy an earlier commit
+          environment:
+            # Passed through the environment, never pasted into the script.
+            COMMIT: << pipeline.parameters.rollback_sha >>
+          command: |
+            if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Give the full 40-character commit SHA."
+              exit 1
+            fi
+            if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+              echo "RENDER_DEPLOY_HOOK_URL is not set."
+              exit 1
+            fi
+            curl --fail --silent --show-error "$RENDER_DEPLOY_HOOK_URL&ref=$COMMIT"
+
+workflows:
+  ci:
+    when:
+      equal: ["", << pipeline.parameters.rollback_sha >>]
+    jobs:
+      - test
+      - stack:
+          requires: [test]
+      # Runs only on main, and only when both jobs above passed.
+      - deploy:
+          requires: [test, stack]
+          filters:
+            branches:
+              only: main
+
+  rollback:
+    when:
+      not:
+        equal: ["", << pipeline.parameters.rollback_sha >>]
+    jobs:
+      - rollback
