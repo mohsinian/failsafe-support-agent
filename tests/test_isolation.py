@@ -102,6 +102,35 @@ def test_the_customer_role_can_write_audit_records_for_its_own_brand_only(app_po
             session.conn.execute(insert, ("bytekart",))
 
 
+NEW_REFUND = (
+    "INSERT INTO refunds (tenant, order_id, amount_bdt, state, reason, idempotency_key, event_id) "
+    "VALUES ('aurora', %s, %s, %s, 'test', 'test', 'test')"
+)
+
+
+@pytest.mark.parametrize(
+    "order_id, amount, state",
+    [
+        ("ORD-2001", 6800, "approved"),  # above BDT 2,000 needs a person
+        ("ORD-2001", 99999, "pending_approval"),  # not the order's total
+        ("ORD-2001", 6800, "succeeded"),  # cannot claim it was paid
+        ("ORD-2002", 1450, "pending_approval"),  # someone else's order
+    ],
+)
+def test_the_database_refuses_a_refund_the_rules_do_not_allow(app_pool, order_id, amount, state):
+    with pytest.raises(errors.InsufficientPrivilege):
+        with customer_session(AURORA) as session:
+            session.conn.execute(NEW_REFUND, (order_id, amount, state))
+
+
+def test_the_customer_role_can_ask_for_a_refund_but_never_change_one(app_pool):
+    with customer_session(AURORA) as session:
+        session.conn.execute(NEW_REFUND, ("ORD-2001", 6800, "pending_approval"))
+        with pytest.raises(errors.InsufficientPrivilege):
+            session.conn.execute("UPDATE refunds SET state = 'approved'")
+        raise psycopg.Rollback()
+
+
 def test_the_operations_role_sees_every_order_and_cannot_rewrite_history(owner_url):
     with psycopg.connect(role_url(owner_url, OPS_ROLE), autocommit=True) as conn:
         assert conn.execute("SELECT count(*) FROM orders").fetchone() == (len(ORDERS),)

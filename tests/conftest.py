@@ -15,7 +15,9 @@ from psycopg.conninfo import make_conninfo
 
 from app import db
 from app.config import settings
-from app.setup_db import setup_database
+from app.main import app, get_understander
+from app.setup_db import load_orders, setup_database
+from app.understanding import Understanding
 
 
 @pytest.fixture(scope="session")
@@ -34,6 +36,41 @@ def owner_url():
     finally:
         with psycopg.connect(server, autocommit=True) as conn:
             conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(database))
+
+
+class ScriptedModel:
+    """A fake model: the test says what it "understands" from each message.
+
+    It can be told anything, including things a hostile model might say.
+    """
+
+    name = "scripted"
+
+    def __init__(self):
+        self.script: dict[str, dict | Exception] = {}
+
+    def understand(self, message, orders, policy_text):
+        result = self.script[message]
+        if isinstance(result, Exception):
+            raise result
+        return Understanding(**result)
+
+
+def reset_data(owner_url: str) -> None:
+    """Forget every message and reload the orders, so a case starts clean."""
+    with psycopg.connect(owner_url) as conn:
+        conn.execute("TRUNCATE events, conversations, refunds, handovers, audit_log, orders")
+        load_orders(conn)
+
+
+@pytest.fixture
+def model(app_pool, owner_url):
+    """Fresh data, and a scripted model in place of the real one."""
+    reset_data(owner_url)
+    fake = ScriptedModel()
+    app.dependency_overrides[get_understander] = lambda: fake
+    yield fake
+    app.dependency_overrides.clear()
 
 
 @pytest.fixture(scope="module")

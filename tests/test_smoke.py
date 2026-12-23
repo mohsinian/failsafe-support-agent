@@ -32,9 +32,9 @@ def test_webhook_rejects_an_unknown_tenant():
     assert client.post("/webhook", json=event).status_code == 422
 
 
-def test_webhook_says_it_is_not_built_yet():
+def test_webhook_does_nothing_without_a_database():
     event = json.loads(SAMPLE_EVENTS[0])
-    assert client.post("/webhook", json=event).status_code == 501
+    assert client.post("/webhook", json=event).status_code == 503
 
 
 def test_payment_mock_is_unchanged():

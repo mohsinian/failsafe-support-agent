@@ -46,6 +46,7 @@ def open_pool() -> None:
             role_url(settings.database_url, CUSTOMER_ROLE),
             min_size=1,
             max_size=10,
+            timeout=10,  # seconds to wait for a free connection before giving up
             open=True,
             # A hosted database can drop idle connections, so test each one before use.
             check=ConnectionPool.check_connection,

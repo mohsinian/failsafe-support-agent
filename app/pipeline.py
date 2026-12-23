@@ -1,0 +1,159 @@
+"""Handle one incoming message, from first sight to stored reply.
+
+What makes this safe to repeat and to interrupt:
+
+* The event is claimed first (unique per brand and event_id), so two deliveries
+  of it cannot both act.
+* No transaction is open while the model thinks.
+* The change to the data, the audit record and the stored reply are committed
+  together. After a crash, either all of it happened or none of it did.
+"""
+
+import contextlib
+import logging
+import time
+
+from app import replies
+from app.decisions import Decision, decide, handover
+from app.policies import Policy, PolicyRules, today_in_dhaka
+from app.reply_check import problem_with
+from app.schemas import Event
+from app.scope import CustomerScope, CustomerSession, customer_session
+from app.understanding import CHANGING_INTENTS, KeywordRules, Understander, Understanding
+
+LEASE_SECONDS = 30  # after this, a delivery may take over an unfinished event
+WAIT_SECONDS = 10  # how long a duplicate waits for the first delivery to finish
+
+log = logging.getLogger(__name__)
+
+
+def handle_event(event: Event, understander: Understander) -> tuple[int, dict]:
+    """Return the HTTP status and body."""
+    scope = CustomerScope.from_envelope(event.tenant, event.sender)
+    if scope is None:
+        return 422, {"detail": "`from` is not a Bangladeshi mobile number"}
+
+    deadline = time.monotonic() + WAIT_SECONDS
+    while True:
+        with customer_session(scope) as session:
+            claimed = session.claim_event(event, LEASE_SECONDS)
+            stored = None if claimed else session.event_state(event.event_id)
+            if stored and stored[0] == "done":
+                session.audit(event.event_id, "none", "duplicate", {}, stored[1]["policy_version"])
+        if claimed:
+            break
+        if stored is None:
+            # The id exists, but not for this sender. Show nothing about it.
+            return 409, {"detail": "this event_id was already used by another sender"}
+        state, response = stored
+        if state == "done":
+            return 200, {**response, "duplicate": True}
+        if time.monotonic() >= deadline:
+            return 202, {"event_id": event.event_id, "detail": "still being processed"}
+        time.sleep(0.2)
+
+    try:
+        return 200, _process(scope, event, understander)
+    except Exception:
+        # Let a redelivery retry at once instead of waiting for the lease.
+        with contextlib.suppress(Exception), customer_session(scope) as session:
+            session.release_event(event.event_id)
+        raise
+
+
+def _process(scope: CustomerScope, event: Event, understander: Understander) -> dict:
+    with customer_session(scope) as session:
+        orders = session.orders()
+        policy = session.policy(today_in_dhaka())
+
+    # Outside any transaction: a slow model must not hold locks or connections.
+    understanding, source = _understand(understander, event.text, orders, policy.text if policy else "")
+
+    with customer_session(scope) as session:
+        state, response = session.event_state(event.event_id, lock=True)
+        if state == "done":
+            # Another delivery finished it while this one was thinking.
+            return {**response, "duplicate": True}
+        return _act(session, event, understanding, source, policy)
+
+
+def _understand(
+    understander: Understander, message: str, orders: list, policy_text: str
+) -> tuple[Understanding, str]:
+    try:
+        return understander.understand(message, orders, policy_text), understander.name
+    except Exception as error:
+        # The type only: an error message could quote the customer.
+        log.warning("%s failed (%s); using keyword rules", understander.name, type(error).__name__)
+        rules = KeywordRules()
+        return rules.understand(message, orders, policy_text), rules.name
+
+
+def _act(
+    session: CustomerSession, event: Event, understanding: Understanding,
+    source: str, policy: Policy | None,
+) -> dict:
+    """Decide, change the data and store the reply, all in the caller's transaction."""
+    rules = policy.rules if policy else PolicyRules()
+    version = policy.version if policy else None
+    last_seq = session.lock_conversation()
+    orders = session.orders()  # read again: nothing else can change them now
+
+    if understanding.intent in CHANGING_INTENTS and event.seq <= last_seq:
+        decision = Decision("superseded", understanding.intent, "superseded")
+    else:
+        decision = decide(understanding, event.text, orders, rules, session.refunds())
+
+    # A policy answer (alone, or after an order's status) is model-written text.
+    answer = ""
+    if decision.outcome in ("answer", "order_status") and understanding.policy_answer:
+        problem = problem_with(understanding.policy_answer, orders, policy.text if policy else "", rules)
+        if problem:
+            decision = handover(f"policy answer blocked: it {problem}", "handover")
+        else:
+            answer = understanding.policy_answer
+
+    _apply(session, decision, event.event_id, version)
+
+    order, refund_state = None, None
+    if decision.order_id:
+        order = session.order(decision.order_id)  # as it is after the change
+        refund_state = session.refunds().get(decision.order_id)
+
+    response = {
+        "event_id": event.event_id,
+        "reply": replies.render(decision, understanding.language, order, refund_state, answer),
+        "language": understanding.language,
+        "intent": understanding.intent,
+        "action": {"type": decision.action, "status": decision.status, "order_id": decision.order_id},
+        "duplicate": False,
+        "policy_version": version,
+    }
+    inputs = {
+        "seq": event.seq,
+        "understood_by": source,
+        "intent": understanding.intent,
+        "claim": understanding.claim,
+        "model_order_id": understanding.order_id,
+        "outcome": decision.outcome,
+        "handover_reason": decision.handover_reason,
+        "refund_reason": decision.refund.reason if decision.refund else None,
+    }
+    session.audit(event.event_id, decision.action, decision.status, inputs, version)
+    session.finish_event(event.event_id, response)
+    session.record_seq(event.seq)
+    return response
+
+
+def _apply(session: CustomerSession, decision: Decision, event_id: str, version: int | None) -> None:
+    # Cancel before refund: an automatic refund is only allowed on an order we cancelled.
+    if decision.cancel_order:
+        session.cancel_order(decision.order_id, event_id)
+    if decision.new_address:
+        session.set_address(decision.order_id, decision.new_address)
+    if refund := decision.refund:
+        session.add_refund(
+            decision.order_id, refund.amount_bdt, refund.state, refund.reason, version, event_id
+        )
+    if decision.handover_reason:
+        session.add_handover(event_id, decision.handover_reason)

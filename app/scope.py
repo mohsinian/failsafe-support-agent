@@ -14,11 +14,13 @@ from datetime import date
 
 from psycopg import Connection
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from app import db
 from app.orders_cleaner import Order
 from app.phone import normalise_phone
 from app.policies import Policy, policy_in_force
+from app.schemas import Event
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,9 @@ class CustomerSession:
     def __init__(self, conn: Connection, scope: CustomerScope):
         self.conn = conn
         self.scope = scope
+        self.who = (scope.tenant, scope.phone)
+
+    # Orders and policy
 
     def orders(self) -> list[StoredOrder]:
         return self._select("", ())
@@ -57,11 +62,126 @@ class CustomerSession:
     def policy(self, day: date) -> Policy | None:
         return policy_in_force(self.conn, self.scope.tenant, day)
 
+    def cancel_order(self, order_id: str, event_id: str) -> None:
+        self.conn.execute(
+            "UPDATE orders SET status = 'cancelled', cancelled_by_event = %s "
+            "WHERE tenant = %s AND phone = %s AND order_id = %s",
+            (event_id, *self.who, order_id),
+        )
+
+    def set_address(self, order_id: str, address: str) -> None:
+        self.conn.execute(
+            "UPDATE orders SET address = %s WHERE tenant = %s AND phone = %s AND order_id = %s",
+            (address, *self.who, order_id),
+        )
+
+    # Refunds, handovers, audit
+
+    def refunds(self) -> dict[str, str]:
+        """Order number to refund state, for this customer's orders."""
+        rows = self.conn.execute(
+            "SELECT order_id, state FROM refunds WHERE tenant = %s", (self.scope.tenant,)
+        ).fetchall()
+        return dict(rows)
+
+    def add_refund(
+        self, order_id: str, amount_bdt: int, state: str, reason: str,
+        policy_version: int | None, event_id: str,
+    ) -> None:
+        # One key per order: the provider sees the same one on every attempt.
+        key = f"refund:{self.scope.tenant}:{order_id}"
+        self.conn.execute(
+            "INSERT INTO refunds (tenant, order_id, amount_bdt, state, reason, "
+            "idempotency_key, policy_version, event_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (self.scope.tenant, order_id, amount_bdt, state, reason, key, policy_version, event_id),
+        )
+
+    def add_handover(self, event_id: str, reason: str) -> None:
+        self.conn.execute(
+            "INSERT INTO handovers (tenant, phone, event_id, reason) VALUES (%s, %s, %s, %s)",
+            (*self.who, event_id, reason),
+        )
+
+    def audit(
+        self, event_id: str, action: str, outcome: str, inputs: dict, policy_version: int | None
+    ) -> None:
+        self.conn.execute(
+            "INSERT INTO audit_log (tenant, event_id, actor, action, inputs, outcome, policy_version) "
+            "VALUES (%s, %s, 'agent', %s, %s, %s, %s)",
+            (self.scope.tenant, event_id, action, Jsonb(inputs), outcome, policy_version),
+        )
+
+    # Messages: duplicates and ordering
+
+    def claim_event(self, event: Event, lease_seconds: int) -> bool:
+        """True if this request now owns the event: it is new, or its lease ran out."""
+        new = self.conn.execute(
+            """
+            INSERT INTO events (tenant, event_id, phone, seq, sent_at, text, lease_until)
+            VALUES (%s, %s, %s, %s, %s, %s, now() + make_interval(secs => %s))
+            ON CONFLICT (tenant, event_id) DO NOTHING
+            RETURNING event_id
+            """,
+            (self.scope.tenant, event.event_id, self.scope.phone, event.seq,
+             event.sent_at, event.text, lease_seconds),
+        ).fetchone()
+        if new:
+            return True
+        abandoned = self.conn.execute(
+            """
+            UPDATE events SET lease_until = now() + make_interval(secs => %s)
+            WHERE tenant = %s AND phone = %s AND event_id = %s
+              AND state = 'processing' AND lease_until < now()
+            RETURNING event_id
+            """,
+            (lease_seconds, *self.who, event.event_id),
+        ).fetchone()
+        return abandoned is not None
+
+    def event_state(self, event_id: str, lock: bool = False) -> tuple[str, dict | None] | None:
+        """(state, stored response), or None if this customer has no such event."""
+        query = "SELECT state, response FROM events WHERE tenant = %s AND phone = %s AND event_id = %s"
+        return self.conn.execute(
+            query + (" FOR UPDATE" if lock else ""), (*self.who, event_id)
+        ).fetchone()
+
+    def release_event(self, event_id: str) -> None:
+        self.conn.execute(
+            "UPDATE events SET lease_until = now() - interval '1 second' "
+            "WHERE tenant = %s AND phone = %s AND event_id = %s AND state = 'processing'",
+            (*self.who, event_id),
+        )
+
+    def finish_event(self, event_id: str, response: dict) -> None:
+        self.conn.execute(
+            "UPDATE events SET state = 'done', response = %s "
+            "WHERE tenant = %s AND phone = %s AND event_id = %s",
+            (Jsonb(response), *self.who, event_id),
+        )
+
+    def lock_conversation(self) -> int:
+        """Make this customer's other messages wait, and return the highest seq handled."""
+        self.conn.execute(
+            "INSERT INTO conversations (tenant, phone) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            self.who,
+        )
+        (last_seq,) = self.conn.execute(
+            "SELECT last_seq FROM conversations WHERE tenant = %s AND phone = %s FOR UPDATE",
+            self.who,
+        ).fetchone()
+        return last_seq
+
+    def record_seq(self, seq: int) -> None:
+        self.conn.execute(
+            "UPDATE conversations SET last_seq = greatest(last_seq, %s) WHERE tenant = %s AND phone = %s",
+            (seq, *self.who),
+        )
+
     def _select(self, extra: str, values: tuple) -> list[StoredOrder]:
         # `extra` is only ever a fixed string from this class, never input.
         query = f"SELECT * FROM orders WHERE tenant = %s AND phone = %s {extra} ORDER BY order_id"
         with self.conn.cursor(row_factory=dict_row) as cursor:
-            rows = cursor.execute(query, (self.scope.tenant, self.scope.phone, *values)).fetchall()
+            rows = cursor.execute(query, (*self.who, *values)).fetchall()
         return [StoredOrder(**{**row, "review_reasons": tuple(row["review_reasons"])}) for row in rows]
 
 
