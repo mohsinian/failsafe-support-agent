@@ -51,7 +51,7 @@ With Docker instead, `docker compose up --build` starts the app, the mock and Po
 ## Deploy (Render and Neon)
 
 1. Create a Neon Postgres project in the Singapore region.
-2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service.
+2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service. For `DATABASE_URL`, use Neon's direct connection string (turn "Connection pooling" off, so the hostname has no `-pooler`): the app keeps its own pool.
 3. In CircleCI, add this repo as a project. In the project settings, set the environment variable `RENDER_DEPLOY_HOOK_URL` to the app service's deploy hook.
 4. Push to `main`. CircleCI tests the commit, then asks Render to deploy it.
 
