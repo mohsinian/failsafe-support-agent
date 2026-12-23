@@ -1,0 +1,14 @@
+# The brief names the hiring company; keep it out of the repo.
+assignment/*.pdf
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/

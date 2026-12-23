@@ -1,0 +1,6 @@
+# Our own files use LF line endings on every machine.
+* text=auto eol=lf
+
+# The client data pack stays byte-for-byte as received.
+# mock_payments.py in particular must never change, not even its line endings.
+assignment/fde-data-pack/** -text
