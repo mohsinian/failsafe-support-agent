@@ -2,7 +2,9 @@
 
 A customer support agent for a retail group with three brands. It answers order messages in Bangla, English and Banglish, and is built to stay correct when things go wrong: duplicate messages, payment timeouts, restarts and prompt injection.
 
-**Status: in progress.** The orders export is cleaned, [reported on](docs/orders-cleaning-report.md) and loaded into Postgres, where one customer cannot read another's rows. The brands' policies are stored as versions with a start date. `POST /webhook` validates a message and still returns `501 Not Implemented`.
+**Status: in progress.** The orders export is cleaned, [reported on](docs/orders-cleaning-report.md) and loaded into Postgres, where one customer cannot read another's rows. The brands' policies are stored as versions with a start date.
+
+`POST /webhook` handles a message: it looks up, cancels, changes an address, opens a refund request or hands over, and never acts twice on a redelivery. No model is connected yet, so the live app uses keyword rules, which only look orders up or hand over. Refunds are recorded and not yet paid.
 
 ## Run it locally
 
@@ -41,6 +43,16 @@ To use a database, copy `.env.example` to `.env`, set `DATABASE_URL`, and set th
 The isolation tests need Postgres. With `TEST_DATABASE_URL` or `DATABASE_URL` set, they create a database of their own and drop it afterwards. With neither, they are skipped.
 
 With Docker instead, `docker compose up --build` starts the app, the mock and Postgres.
+
+## Send a message
+
+With the app running on a database:
+
+```powershell
+curl.exe -H "Content-Type: application/json" -d '@message.json' http://localhost:8000/webhook
+```
+
+`message.json` holds one line of `assignment/fde-data-pack/events.jsonl`. The same `event_id` sent again returns the stored reply with `"duplicate": true`.
 
 ## Layout
 
