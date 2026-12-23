@@ -2,7 +2,7 @@
 
 A customer support agent for a retail group with three brands. It answers order messages in Bangla, English and Banglish, and is built to stay correct when things go wrong: duplicate messages, payment timeouts, restarts and prompt injection.
 
-**Status: scaffold only.** `POST /webhook` validates a message and returns `501 Not Implemented`.
+**Status: in progress.** The orders export is cleaned and [reported on](docs/orders-cleaning-report.md). `POST /webhook` validates a message and still returns `501 Not Implemented`.
 
 ## Run it locally
 
@@ -30,6 +30,8 @@ Then start the app and the payment mock in two terminals:
 | `http://localhost:8000/ready` | The app can reach its database (503 if none is configured) |
 | `http://localhost:9000/refunds` | Refunds the mock has recorded |
 
+To rebuild the orders cleaning report: `.venv\Scripts\python -m app.orders_report`.
+
 To use a database, copy `.env.example` to `.env` and set `DATABASE_URL`.
 
 With Docker instead, `docker compose up --build` starts the app, the mock and Postgres.
@@ -40,6 +42,7 @@ With Docker instead, `docker compose up --build` starts the app, the mock and Po
 |---|---|
 | `app/` | The service (FastAPI) |
 | `tests/` | Automated tests |
+| `docs/` | Reports and written documents |
 | `assignment/fde-data-pack/` | The client's data, byte-for-byte as received. All names and numbers are invented. |
 | `Dockerfile`, `docker-compose.yml` | One image; app, mock and database |
 | `render.yaml` | Hosting defined as code |
