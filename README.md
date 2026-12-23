@@ -57,7 +57,7 @@ With Docker instead, `docker compose up --build` starts the app, the mock and Po
 
 **Database role.** When tables are added, the app must not connect as the database owner. Postgres skips row-level security for a table's owner, and Neon's default role can bypass it as well. Create a separate role with SQL for the app.
 
-**Rollback.** In CircleCI, choose Trigger Pipeline, add the parameter `rollback_sha` with the last good commit SHA, and run it. Then revert the bad commit.
+**Rollback.** In CircleCI, choose Trigger Pipeline, pick the branch `main`, put the full 40-character SHA of the last good commit in `rollback_sha`, and run it. Render serves that commit about a minute later. Then revert the bad commit, or the next push deploys it again.
 
 **Free tier limits.**
 - Services sleep after 15 minutes without traffic. Point an uptime pinger at `/health` and at the mock's `/refunds`.
