@@ -11,10 +11,18 @@ jobs:
   test:
     docker:
       - image: cimg/python:3.11
+        environment:
+          # The database tests create their own database here. Without this
+          # variable they would be skipped, and isolation would go untested.
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - image: postgres:17-alpine
+        environment:
+          POSTGRES_PASSWORD: postgres # a throwaway server
     steps:
       - checkout
       - run: pip install -r requirements-dev.txt
-      - run: pytest
+      - run: dockerize -wait tcp://localhost:5432 -timeout 60s
+      - run: pytest -rs
       # TODO: run the evaluation suite here once it exists, so a failing
       # evaluation blocks the deploy below.
 
