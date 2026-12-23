@@ -40,6 +40,10 @@ class PolicyRules(_Strict):
     cancel: CancelRule = CancelRule()
     address_change: StatusRule | None = None
     change_of_mind_refunds: Literal["refused"] | None = None
+    damaged_items_need_photo: bool = False
+    never_state_warranty_duration: bool = False
+    # When a cancellation is refused, tell the customer a return is possible.
+    suggest_return_after_shipping: bool = False
 
 
 @dataclass(frozen=True)

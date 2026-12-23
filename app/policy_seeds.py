@@ -37,15 +37,19 @@ GREENLEAF_V1 = """\
 
 BEFORE_SHIPPING = StatusRule(allow=["placed", "packed"], refuse=["shipped", "delivered"])
 
+# Aurora says nothing about cancelling or changing an address: no rules for those.
+AURORA_RULES = PolicyRules(damaged_items_need_photo=True)
+
 SEEDS = (
-    # Aurora says nothing about cancelling or changing an address: no rules.
-    Policy("aurora", 1, date(2026, 3, 1), AURORA_V1, PolicyRules()),
-    Policy("aurora", 2, date(2026, 11, 15), AURORA_V2, PolicyRules()),
+    Policy("aurora", 1, date(2026, 3, 1), AURORA_V1, AURORA_RULES),
+    Policy("aurora", 2, date(2026, 11, 15), AURORA_V2, AURORA_RULES),
     Policy(
         "bytekart", 1, date(2026, 10, 10), BYTEKART_V1,
         PolicyRules(
             cancel=CancelRule(cod=BEFORE_SHIPPING, prepaid=BEFORE_SHIPPING),
             address_change=BEFORE_SHIPPING,
+            never_state_warranty_duration=True,
+            suggest_return_after_shipping=True,
         ),
     ),
     # GreenLeaf only speaks about cancelling cash on delivery orders.

@@ -43,7 +43,7 @@ def test_a_new_version_waits_for_its_date_and_the_highest_number_wins(owner_url)
 def test_rules_follow_what_each_policy_actually_says():
     # Aurora says nothing about cancelling or addresses, so a person decides.
     for version in (1, 2):
-        assert RULES["aurora", version] == PolicyRules()
+        assert RULES["aurora", version] == PolicyRules(damaged_items_need_photo=True)
 
     bytekart = RULES["bytekart", 1]
     for rule in (bytekart.cancel.cod, bytekart.cancel.prepaid, bytekart.address_change):
