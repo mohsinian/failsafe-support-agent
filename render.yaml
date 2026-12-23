@@ -1,0 +1,29 @@
+# Infrastructure as code for Render (Dashboard > New > Blueprint).
+services:
+  - type: web
+    name: failsafe-support-agent
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    # CI deploys through a deploy hook after tests pass, so Render must not
+    # deploy on its own. The quotes matter: bare `off` is a YAML boolean.
+    autoDeployTrigger: "off"
+    envVars:
+      - key: DATABASE_URL
+        sync: false # typed into the dashboard, never committed
+      - key: PAYMENTS_URL
+        sync: false # the mock's public URL; free services can't receive private traffic
+
+  # The client's payment mock. It keeps refunds in memory, so CI never redeploys
+  # it. On the free plan it is reachable by anyone who knows its URL.
+  - type: web
+    name: failsafe-payments-mock
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerCommand: python assignment/fde-data-pack/mock_payments.py
+    healthCheckPath: /refunds
+    autoDeployTrigger: "off"

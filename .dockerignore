@@ -1,0 +1,7 @@
+# Allow-list: only what the image needs is sent to the build.
+# This keeps .env, .git and documents out of the image by default.
+*
+!requirements.txt
+!app
+!assignment/fde-data-pack
+**/__pycache__
