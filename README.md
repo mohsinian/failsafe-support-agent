@@ -2,7 +2,7 @@
 
 A customer support agent for a retail group with three brands. It answers order messages in Bangla, English and Banglish, and is built to stay correct when things go wrong: duplicate messages, payment timeouts, restarts and prompt injection.
 
-**Status: in progress.** The orders export is cleaned and [reported on](docs/orders-cleaning-report.md). `POST /webhook` validates a message and still returns `501 Not Implemented`.
+**Status: in progress.** The orders export is cleaned, [reported on](docs/orders-cleaning-report.md) and loaded into Postgres, where one customer cannot read another's rows. The brands' policies are stored as versions with a start date. `POST /webhook` validates a message and still returns `501 Not Implemented`.
 
 ## Run it locally
 
@@ -32,7 +32,13 @@ Then start the app and the payment mock in two terminals:
 
 To rebuild the orders cleaning report: `.venv\Scripts\python -m app.orders_report`.
 
-To use a database, copy `.env.example` to `.env` and set `DATABASE_URL`.
+To use a database, copy `.env.example` to `.env`, set `DATABASE_URL`, and set the database up once (running it again changes nothing):
+
+```powershell
+.venv\Scripts\python -m app.setup_db
+```
+
+The isolation tests need Postgres. With `TEST_DATABASE_URL` or `DATABASE_URL` set, they create a database of their own and drop it afterwards. With neither, they are skipped.
 
 With Docker instead, `docker compose up --build` starts the app, the mock and Postgres.
 
@@ -55,7 +61,7 @@ With Docker instead, `docker compose up --build` starts the app, the mock and Po
 3. In CircleCI, add this repo as a project. In the project settings, set the environment variable `RENDER_DEPLOY_HOOK_URL` to the app service's deploy hook.
 4. Push to `main`. CircleCI tests the commit, then asks Render to deploy it.
 
-**Database role.** When tables are added, the app must not connect as the database owner. Postgres skips row-level security for a table's owner, and Neon's default role can bypass it as well. Create a separate role with SQL for the app.
+**Database roles.** `DATABASE_URL` belongs to the database owner. Before the app starts, `app/setup_db.py` uses it to apply the migrations, load the data and set the passwords of two restricted roles (derived from the owner's, so there is nothing extra to configure). The app logs in as `agent_customer`, which row-level security limits to one customer of one brand at a time. The owner's string is still in the app's environment; in production, setup would run as a separate step.
 
 **Rollback.** In CircleCI, choose Trigger Pipeline, pick the branch `main`, put the full 40-character SHA of the last good commit in `rollback_sha`, and run it. Render serves that commit about a minute later. Then revert the bad commit, or the next push deploys it again.
 
