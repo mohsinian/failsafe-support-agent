@@ -50,6 +50,8 @@ The model is the largest line, and stays far under USD 0.005 a message. The firs
 
 ## Monitoring
 
+Today `/dashboard` shows most of this from the database. Queue age and reconciliation are not built.
+
 Per brand, with alerts:
 
 - queue age and reply time (95th percentile);

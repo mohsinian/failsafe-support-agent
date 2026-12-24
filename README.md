@@ -190,6 +190,24 @@ curl.exe -u reviewer:local-demo-token-change-me "http://localhost:8000/api/audit
 curl.exe -u reviewer:local-demo-token-change-me http://localhost:8000/api/refunds/1/audit
 ```
 
+## Dashboard and alerts
+
+Open `/dashboard` with the same sign-in, or `GET /api/dashboard`. For each of your brands it shows what is waiting now (approvals and their oldest wait, refunds without their photo, payments that need a person) and, over 24 hours, 7 or 30 days, the messages, time to answer, model cost, failed model requests and why, messages read without a model, and handovers and why. All of it comes from the tables the app already writes.
+
+Alerts are at the top of the page:
+
+| Alert | Level |
+|---|---|
+| A payment needs a person | critical |
+| Half or more of model requests failed in the last hour (a fifth: warning) | critical |
+| The day's model budget is used up (80%: warning) | critical |
+| Payments tried 3 times or more; the provider does not answer | warning |
+| Messages read without a model in the last hour; messages left unfinished | warning |
+| A refund has waited 4 hours for approval | warning |
+| A message has cost more than USD 0.005 on average over the day | warning |
+
+To be told without looking, point an uptime pinger at `/alerts`: it answers 503 while something critical is wrong, so the pinger sends its email. It has no sign-in and says only how many alerts there are. A pinger emails when the address starts failing, so a second problem that arrives while one is still open sends nothing new.
+
 ## Publish a policy
 
 An approver marked `admin` can add a version with a start date. No deploy is needed. `rules` is what the code obeys and `text` is what the model reads; a rule left out means a person is asked.
@@ -236,7 +254,7 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 **Rollback.** In CircleCI, choose Trigger Pipeline, pick the branch `main`, put the full 40-character SHA of the last good commit in `rollback_sha`, and run it. Render serves that commit about a minute later, and `/health` shows it. Then revert the bad commit, or the next push deploys it again. A rollback does not undo database migrations. The recent ones only add, so the commit before still runs; rolling back across several releases has not been tried.
 
 **Free tier limits.**
-- Services sleep after 15 minutes without traffic. Point an uptime pinger at `/health` and at the mock's `/refunds`.
+- Services sleep after 15 minutes without traffic. Point an uptime pinger at `/health` (or at `/alerts`, which also reports problems) and at the mock's `/refunds`.
 - Render may restart a free service at any time. The mock forgets its refunds when that happens.
 - The refund workers look for work every 2 seconds (`REFUND_POLL_SECONDS`), so Neon never goes to sleep while the app is up: about 42 of the free plan's 100 compute hours a week.
 - The mock is reachable by anyone who knows its URL, and has no sign-in: a stranger could record a refund there, which the app would then treat as already paid. A real provider would require a secret key.

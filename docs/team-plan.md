@@ -8,7 +8,7 @@
 
 | | Junior A: the customer's side | Junior B: the operator's side |
 |---|---|---|
-| Week 1 | Connect the chat channel: verify its signature, take messages, send replies from an outbox with retries. | A list of customers waiting for a person, to mark as done; alerts on model failures and waiting approvals. |
+| Week 1 | Connect the chat channel: verify its signature, take messages, send replies from an outbox with retries. | A list of customers waiting for a person, to mark as done; send the dashboard's alerts to the team's chat. |
 | Done when | A repeated or unsigned delivery does nothing; a failed send is retried and never doubled. | A support agent sees a handover within a minute; stopping the model in staging raises an alert. |
 | Week 2 | Answering a waiting customer from that list, through the same outbox. | A daily reconciliation with the payment provider; real, anonymised messages added to the model cases. |
 | Done when | A handover is cleared without a database query. | A planted double refund is reported the next morning. |
