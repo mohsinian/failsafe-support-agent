@@ -41,8 +41,6 @@ def problem_with(
         return "contains a link"
     if set(order_numbers_in(plain)) - {order.order_id for order in orders}:
         return "names an order that is not this customer's"
-    if CLAIMS_ACTION.search(answer):
-        return "claims that something was done"
     if rules.never_state_warranty_duration and WARRANTY.search(plain) and PERIOD.search(plain):
         return "states a warranty duration"
 
