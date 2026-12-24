@@ -15,6 +15,8 @@ services:
         sync: false # typed into the dashboard, never committed
       - key: PAYMENTS_URL
         sync: false # the mock's public URL; free services can't receive private traffic
+      - key: APPROVERS
+        sync: false # who may approve refunds, with their tokens (see .env.example)
 
   # The client's payment mock. It keeps refunds in memory, so CI never redeploys
   # it. On the free plan it is reachable by anyone who knows its URL.

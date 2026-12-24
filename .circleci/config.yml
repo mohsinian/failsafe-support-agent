@@ -23,6 +23,9 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: dockerize -wait tcp://localhost:5432 -timeout 60s
       - run: pytest -rs
+      - run:
+          name: Kill the app mid-refund and restart it
+          command: python scripts/crash_test.py
       # TODO: run the evaluation suite here once it exists, so a failing
       # evaluation blocks the deploy below.
 
@@ -43,6 +46,12 @@ jobs:
                 --data-raw "$line" http://localhost:8000/webhook
               echo
             done < assignment/fde-data-pack/events.jsonl
+      - run:
+          name: Sign in to the approvals API and page
+          command: |
+            demo=reviewer:local-demo-token-change-me
+            curl --fail --silent --show-error -u "$demo" http://localhost:8000/api/refunds
+            curl --fail --silent --show-error -u "$demo" -o /dev/null http://localhost:8000/approvals
       - run:
           name: Show container logs
           command: docker compose logs

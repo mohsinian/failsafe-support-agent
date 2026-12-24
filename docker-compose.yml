@@ -29,6 +29,8 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/support
       PAYMENTS_URL: http://mock:9000
+      # A sign-in for this throwaway local stack only: user "reviewer".
+      APPROVERS: reviewer:local-demo-token-change-me:aurora,bytekart,greenleaf:admin
     ports: ["8000:8000"]
     depends_on:
       db:

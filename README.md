@@ -4,7 +4,7 @@ A customer support agent for a retail group with three brands. It answers order 
 
 **Status: in progress.** The orders export is cleaned, [reported on](docs/orders-cleaning-report.md) and loaded into Postgres, where one customer cannot read another's rows. The brands' policies are stored as versions with a start date.
 
-`POST /webhook` handles a message: it looks up, cancels, changes an address, opens a refund request or hands over, and never acts twice on a redelivery. No model is connected yet, so the live app uses keyword rules, which only look orders up or hand over. Refunds are recorded and not yet paid.
+`POST /webhook` handles a message: it looks up, cancels, changes an address, opens a refund request or hands over, and never acts twice on a redelivery. Approved refunds are paid through the client's mock by background workers, and people approve them on a page or an API. No model is connected yet, so the live app uses keyword rules, which only look orders up or hand over.
 
 ## Run it locally
 
@@ -40,9 +40,15 @@ To use a database, copy `.env.example` to `.env`, set `DATABASE_URL`, and set th
 .venv\Scripts\python -m app.setup_db
 ```
 
-The isolation tests need Postgres. With `TEST_DATABASE_URL` or `DATABASE_URL` set, they create a database of their own and drop it afterwards. With neither, they are skipped.
+Use a development database for this, never the live one: a running app pays whatever refunds are approved in its database, through whatever `PAYMENTS_URL` points at.
 
-With Docker instead, `docker compose up --build` starts the app, the mock and Postgres.
+The database tests need Postgres. With `TEST_DATABASE_URL` or `DATABASE_URL` set, they create a database of their own and drop it afterwards. With neither, they are skipped. The crash test works the same way. It kills the app in the middle of paying 60 refunds, three times, and checks that none is paid twice or left unfinished:
+
+```powershell
+.venv\Scripts\python scripts\crash_test.py
+```
+
+With Docker instead, `docker compose up --build` starts the app, the mock and Postgres, with an approver `reviewer` / `local-demo-token-change-me`.
 
 ## Send a message
 
@@ -54,12 +60,35 @@ curl.exe -H "Content-Type: application/json" -d '@message.json' http://localhost
 
 `message.json` holds one line of `assignment/fde-data-pack/events.jsonl`. The same `event_id` sent again returns the stored reply with `"duplicate": true`.
 
+## Approve a refund
+
+Approvers are listed in the `APPROVERS` setting (see `.env.example`) and see only their own brands. Open `/approvals` and sign in with the name and token, or use the API:
+
+```powershell
+curl.exe -u reviewer:local-demo-token-change-me http://localhost:8000/api/refunds
+```
+
+```powershell
+curl.exe -u reviewer:local-demo-token-change-me -H "Content-Type: application/json" -d '@decision.json' http://localhost:8000/api/refunds/1/decision
+```
+
+`decision.json` holds `{"decision": "approve"}`. The decision is `approve`, `reject`, or `retry` for a refund whose payment needs a person. The first decision wins; a later one gets 409 with who made it.
+
+**How a refund is paid.** A worker marks the row `sending`, then asks the provider what it has for that order. Only if the answer is "nothing" does it send the money, with one idempotency key per order. A refusal or a missing answer is retried after 1, 2, 4 … 60 seconds, eight times, and then a person is asked. Because the row is saved before the provider is called, a restarted app carries on where it stopped.
+
+## Publish a policy
+
+An approver marked `admin` can add a version with a start date. No deploy is needed. `rules` is what the code obeys and `text` is what the model reads; a rule left out means a person is asked.
+
+`POST /api/policies` with `{"tenant": "bytekart", "effective_from": "2026-12-31", "text": "...", "rules": {"cancel": {"prepaid": {"allow": ["placed"]}}}}`. `GET /api/policies?tenant=bytekart` lists the versions and the one in force.
+
 ## Layout
 
 | Path | Contents |
 |---|---|
 | `app/` | The service (FastAPI) |
 | `tests/` | Automated tests |
+| `scripts/` | The kill-and-restart test |
 | `docs/` | Reports and written documents |
 | `assignment/fde-data-pack/` | The client's data, byte-for-byte as received. All names and numbers are invented. |
 | `Dockerfile`, `docker-compose.yml` | One image; app, mock and database |
@@ -69,7 +98,7 @@ curl.exe -H "Content-Type: application/json" -d '@message.json' http://localhost
 ## Deploy (Render and Neon)
 
 1. Create a Neon Postgres project in the Singapore region.
-2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service. For `DATABASE_URL`, use Neon's direct connection string (turn "Connection pooling" off, so the hostname has no `-pooler`): the app keeps its own pool.
+2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service. For `DATABASE_URL`, use Neon's direct connection string (turn "Connection pooling" off, so the hostname has no `-pooler`): the app keeps its own pool. Set `APPROVERS` to the people who may approve refunds; without it nobody can.
 3. In CircleCI, add this repo as a project. In the project settings, set the environment variable `RENDER_DEPLOY_HOOK_URL` to the app service's deploy hook.
 4. Push to `main`. CircleCI tests the commit, then asks Render to deploy it.
 
@@ -80,4 +109,5 @@ curl.exe -H "Content-Type: application/json" -d '@message.json' http://localhost
 **Free tier limits.**
 - Services sleep after 15 minutes without traffic. Point an uptime pinger at `/health` and at the mock's `/refunds`.
 - Render may restart a free service at any time. The mock forgets its refunds when that happens.
-- The mock is reachable by anyone who knows its URL.
+- The refund workers look for work every 2 seconds (`REFUND_POLL_SECONDS`), so Neon never goes to sleep while the app is up: about 42 of the free plan's 100 compute hours a week.
+- The mock is reachable by anyone who knows its URL, and has no sign-in: a stranger could record a refund there, which the app would then treat as already paid. A real provider would require a secret key.
