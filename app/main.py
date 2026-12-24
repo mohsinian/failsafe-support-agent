@@ -13,7 +13,9 @@ import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-from app import approval_routes, audit_routes, db, llm, payments, photos, policy_routes, voice, worker
+from app import (
+    approval_routes, audit_routes, dashboard_routes, db, llm, payments, photos, policy_routes, voice, worker,
+)
 from app.config import settings
 from app.pipeline import handle_event
 from app.schemas import Event
@@ -42,6 +44,7 @@ app = FastAPI(title="Failsafe support agent", lifespan=lifespan)
 app.include_router(approval_routes.router)
 app.include_router(policy_routes.router)
 app.include_router(audit_routes.router)
+app.include_router(dashboard_routes.router)
 
 
 @app.exception_handler(psycopg.OperationalError)

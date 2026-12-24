@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+{% block on_dashboard %}aria-current="page"{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="60">{% endblock %}
+
+{% block content %}
+<h2>Alerts <span class="count">{{ alerts | length }}</span></h2>
+<div class="card">
+{% if alerts %}
+<ul class="alerts">
+  {% for alert in alerts %}
+  {# The word and the shape say how bad it is, not the colour alone. #}
+  <li class="{{ alert.level }}">
+    <span class="mark" aria-hidden="true">{{ "■" if alert.level == "critical" else "▲" }}</span>
+    <strong>{{ alert.level | capitalize }}</strong>
+    <span class="muted">{{ alert.brand or "all brands" }}</span>
+    <span>{{ alert.text }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}<p class="empty">No alerts.</p>{% endif %}
+</div>
+
+{# One row for each number, one column for each brand. #}
+{% macro table(rows) %}
+<div class="card">
+<table class="numbers">
+  <thead><tr><th></th>{% for brand in brands %}<th>{{ brand }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for label, cell in rows %}
+  <tr>
+    <th scope="row">{{ label }}</th>
+    {% for brand in brands %}<td data-label="{{ brand }}">{{ cell(numbers[brand]) }}</td>{% endfor %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+
+{% macro messages(n) %}{{ n.messages }}{% endmacro %}
+{% macro reply_time(n) %}{% if n.median_seconds is not none %}{{ "%.1f" | format(n.median_seconds) }} s <span class="muted">/ {{ "%.1f" | format(n.slow_seconds) }} s</span>{% else %}–{% endif %}{% endmacro %}
+{% macro cost(n) %}USD {{ "%.4f" | format(n.cost_usd) }}{% endmacro %}
+{% macro cost_each(n) %}{% if n.cost_per_message is not none %}USD {{ "%.5f" | format(n.cost_per_message) }}{% else %}–{% endif %}{% endmacro %}
+{% macro failed(n) %}{{ n.failed }} <span class="muted">of {{ n.requests }}</span>{% endmacro %}
+{% macro without_model(n) %}{{ n.without_model }}{% endmacro %}
+{% macro handed_over(n) %}{{ n.handed_over }}{% endmacro %}
+{% macro waiting(n) %}{{ n.waiting }}{% if n.waiting %} <span class="muted">BDT {{ "{:,}".format(n.waiting_bdt) }}</span>{% endif %}{% endmacro %}
+{% macro oldest(n) %}{% if n.oldest_hours is not none %}{{ "%.1f" | format(n.oldest_hours) }} h{% else %}–{% endif %}{% endmacro %}
+{% macro without_photo(n) %}{{ n.without_photo }}{% endmacro %}
+{% macro paying(n) %}{{ n.paying }}{% endmacro %}
+{% macro needs_person(n) %}{% if n.needs_person %}<strong class="warn">{{ n.needs_person }}</strong>{% else %}0{% endif %}{% endmacro %}
+{% macro stuck(n) %}{{ n.stuck }}{% endmacro %}
+
+<h2>Refunds and messages now</h2>
+{{ table([
+  ("Waiting for approval", waiting),
+  ("Longest wait", oldest),
+  ("Waiting for a photo", without_photo),
+  ("Being paid", paying),
+  ("Payment needs a person", needs_person),
+  ("Messages left unfinished", stuck),
+]) }}
+
+<h2>Last {{ periods.get(days, days ~ " days") }}</h2>
+<p class="actions">
+  {% for value, label in periods.items() %}
+  <a href="/dashboard?days={{ value }}" {% if value == days %}aria-current="true"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</p>
+{{ table([
+  ("Messages", messages),
+  ("Time to answer: middle / slowest 1 in 20", reply_time),
+  ("Model cost, list price", cost),
+  ("Model cost per message", cost_each),
+  ("Model requests failed", failed),
+  ("Messages read without a model", without_model),
+  ("Passed to a person", handed_over),
+]) }}
+<p class="muted">Today's model budget used: {{ "{:.0%}".format(budget_used) }}, over all brands.</p>
+
+<h2>Why model requests failed</h2>
+<div class="card">
+{% if problems.models %}
+<table>
+  <thead><tr><th>Brand</th><th>Model</th><th>What happened</th><th>Times</th></tr></thead>
+  <tbody>
+  {% for row in problems.models %}
+  <tr><td data-label="Brand">{{ row.tenant }}</td><td data-label="Model">{{ row.model }}</td>
+      <td data-label="What happened" class="wrap">{{ row.result }}</td><td data-label="Times">{{ row.n }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="empty">None failed.</p>{% endif %}
+</div>
+
+<h2>Why people were needed</h2>
+<div class="card">
+{% if problems.handovers %}
+<table>
+  <thead><tr><th>Brand</th><th>Reason</th><th>Times</th></tr></thead>
+  <tbody>
+  {% for row in problems.handovers %}
+  <tr><td data-label="Brand">{{ row.tenant }}</td><td data-label="Reason" class="wrap">{{ row.reason }}</td>
+      <td data-label="Times">{{ row.n }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="empty">Nobody was needed.</p>{% endif %}
+</div>
+{% endblock %}
