@@ -5,6 +5,8 @@ says, including a model that says hostile things.
 """
 
 import json
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 from pathlib import Path
@@ -17,6 +19,7 @@ from app import pipeline
 from app.main import app, get_understander
 from app.orders_cleaner import clean_file
 from app.scope import CustomerSession
+from app.understanding import Understanding
 from tests.conftest import ScriptedModel, reset_data
 
 ORDERS = {(o.tenant, o.order_id): o for o in clean_file().orders}
@@ -325,6 +328,33 @@ def test_an_event_still_being_handled_answers_202(model, owner_url, monkeypatch)
     model.script["cancel ORD-1005"] = {"intent": "cancel", "language": "en"}
     reply = send("bytekart", ORDERS["bytekart", "ORD-1005"].phone, "cancel ORD-1005", event_id="busy")
     assert reply.status_code == 202 and statuses(owner_url) == UNCHANGED
+
+
+def test_a_redelivery_while_the_model_is_still_thinking_acts_once(model, owner_url, monkeypatch):
+    """The past incident's first cause: the model outlasted the lease, and the message
+    was handed out again. Here the second delivery acts; the first, arriving late, does not."""
+    monkeypatch.setattr(pipeline, "LEASE_SECONDS", 1)
+    thinking, answer = threading.Event(), threading.Event()
+
+    def understand(message, orders, policy_text):
+        if not thinking.is_set():  # the first delivery: very slow
+            thinking.set()
+            assert answer.wait(60)
+        return Understanding(intent="cancel", language="en")
+
+    monkeypatch.setattr(model, "understand", understand)
+    phone = ORDERS["bytekart", "ORD-1005"].phone
+    with ThreadPoolExecutor(1) as slow:
+        first = slow.submit(send, "bytekart", phone, "cancel ORD-1005", event_id="slow")
+        assert thinking.wait(30)
+        time.sleep(1.5)  # the lease runs out
+        second = send("bytekart", phone, "cancel ORD-1005", event_id="slow").json()
+        answer.set()
+        late = first.result(60).json()
+
+    assert (second["duplicate"], late["duplicate"]) == (False, True)
+    assert late["reply"] == second["reply"]
+    assert refunds(owner_url) == [("bytekart", "ORD-1005", 1600, "approved")]
 
 
 def test_a_failure_halfway_changes_nothing_and_can_be_retried(model, owner_url, monkeypatch):
