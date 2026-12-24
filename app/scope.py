@@ -202,7 +202,8 @@ class CustomerSession:
 
     def finish_event(self, event_id: str, response: dict) -> None:
         self.conn.execute(
-            "UPDATE events SET state = 'done', response = %s "
+            # The clock, not now(): that is when this transaction began.
+            "UPDATE events SET state = 'done', response = %s, finished_at = clock_timestamp() "
             "WHERE tenant = %s AND phone = %s AND event_id = %s",
             (Jsonb(response), *self.who, event_id),
         )
