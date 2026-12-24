@@ -30,6 +30,24 @@ The one case Gemini missed was a timeout, and the customer was told a person wil
 
 **Runs vary.** Earlier the same day, the suite scored 37 to 43 of 45 while 6 to 10 of about 44 model requests timed out or answered "overloaded". Every case lost that way ended with the customer told that a person will help. None was unsafe.
 
+## Voice messages: seven recordings
+
+Five Bangla sentences spoken by a computer voice (Google's text-to-speech), three seconds of silence and three of noise, each sent through `POST /webhook` with Gemini 3.5 Flash-Lite both listening and reading.
+
+| Recording | What happened | Expected |
+|---|---|---|
+| Where is order 2001? | Status of ORD-2001 | yes |
+| Torn saree, refund for order 2001 | Refund waiting for approval, photo asked for | yes |
+| Cancel order 1005 | Cancelled, refund queued | yes |
+| Within how many days can I return the kurti? | 10 days, from the brand's policy | yes |
+| Change the address of order 1043 | Not saved: passed to a person | yes |
+| Silence | Nothing heard: customer asked to type, a person told | yes |
+| Noise | Same | yes |
+
+Listening took 1.8 to 8.1 s and cost about USD 0.0001 for a recording of a few seconds; reading what was heard costs the same as a typed message.
+
+**This is the easy case.** A computer voice is clear, with no background noise, dialect or mixed Bangla and English, and it comes from the same company as the listener. Real phone recordings have not been tried. ElevenLabs, the second transcriber, is tested only against a stand-in: no real request has been made to it.
+
 ## Suite A: 334 automated tests on real Postgres
 
 All passed on 24 December, on a PC and in CI.

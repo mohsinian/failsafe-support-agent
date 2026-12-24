@@ -98,13 +98,36 @@ curl.exe -H "Content-Type: application/json" -d '@message.json' http://localhost
 
 `message.json` holds one line of `assignment/fde-data-pack/events.jsonl`. The same `event_id` sent again returns the stored reply with `"duplicate": true`.
 
+## Send a voice message
+
+A message carries `text` or `audio`, never both:
+
+```json
+"audio": {"mime_type": "audio/ogg", "data": "<the recording in base64>"}
+```
+
+Ogg (chat voice notes), Opus, MP3, MP4/M4A, AAC, WAV, WebM and FLAC are accepted, up to about 1 MB. With a model key set, try the two sample recordings (spoken by a computer voice):
+
+```powershell
+python scripts\send_voice.py samples\voice\where-is-my-order.wav samples\voice\refund-for-a-torn-saree.wav
+```
+
+The recording is written down by Gemini, or by ElevenLabs if Gemini fails (`ELEVENLABS_API_KEY`), and the words then take the same path as a typed message, with these differences:
+
+- The reply starts with what was heard, so a wrong word is visible.
+- A new address heard in a recording is not saved: a person confirms it, because a house number is easy to mishear.
+- A refund that waits for approval says "asked by voice" to the approver.
+- If nobody can write the recording down (both fail, or there is no speech), nothing changes, the customer is asked to type, and a person is told.
+
+The recording is not stored. The audit log keeps what was heard, who heard it, and the recording's size and fingerprint. It is sent inside the request and never fetched from a link, so a sender cannot make the server open an address of their choice.
+
 ## The models
 
 Set `ZAI_API_KEY` (a Z.ai Standard API key, for GLM-5.3-Flash, asked first) and `GEMINI_API_KEY` (for Gemini 3.5 Flash-Lite, asked if GLM fails) in `.env`. Either alone works, and with neither the app still runs.
 
 GLM-5.3-Flash needs a paid Z.ai balance. Without one, every message falls through to Gemini. `ZAI_MODEL=glm-4.7-flash` is free, but often too busy to answer.
 
-**What a model does.** It gets the message, today's date, this customer's orders (no phone number) and the brand's policy, and answers with a small JSON form: what is wanted, in which language, which order. It cannot do anything. The code decides from the database and the brand's rules, and picks the order to change from what the customer wrote. The only model-written text a customer sees is an answer to a policy question, and it is sent only if every number in it can be traced to the policy or their orders.
+**What a model does.** It gets the message, today's date, this customer's orders (no phone number) and the brand's policy, and answers with a small JSON form: what is wanted, in which language, which order. It cannot do anything. The code decides from the database and the brand's rules, and picks the order to change from what the customer wrote. A customer sees two kinds of model-written text: an answer to a policy question, sent only if every number in it can be traced to the policy or their orders, and their own voice message written down.
 
 **When a model fails.** Slow (8 seconds, then 6), down, blocked, cut short or not the shape asked for: the next model is tried. If none answers, one that said it was overloaded is tried once more. With none left, or after `LLM_DAILY_BUDGET_USD` is spent in a day, keyword rules take over. They change nothing: an order can be looked up, and everything else goes to a person, which the reply says. Every request is recorded in `llm_calls` with its tokens, cost and time.
 
@@ -167,7 +190,8 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 |---|---|
 | `app/` | The service (FastAPI) |
 | `tests/` | Automated tests |
-| `scripts/` | The sample sender, the kill-and-restart test, the load test and the real-model evaluation |
+| `scripts/` | The senders for samples and recordings, the kill-and-restart test, the load test and the real-model evaluation |
+| `samples/voice/` | Two recordings to try, made with a computer voice |
 | `docs/` | Reports and written documents |
 | `assignment/fde-data-pack/` | The client's data, byte-for-byte as received. All names and numbers are invented. |
 | `Dockerfile`, `docker-compose.yml` | One image; app, mock and database |
@@ -177,7 +201,7 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 ## Deploy (Render and Neon)
 
 1. Create a Neon Postgres project in the Singapore region.
-2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service. For `DATABASE_URL`, use Neon's direct connection string (turn "Connection pooling" off, so the hostname has no `-pooler`): the app keeps its own pool. Set `APPROVERS` to the people who may approve refunds; without it nobody can. Set `GEMINI_API_KEY` and `ZAI_API_KEY` for the models; without them the app uses keyword rules. `/ready` lists the models that have a key.
+2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service. For `DATABASE_URL`, use Neon's direct connection string (turn "Connection pooling" off, so the hostname has no `-pooler`): the app keeps its own pool. Set `APPROVERS` to the people who may approve refunds; without it nobody can. Set `GEMINI_API_KEY` and `ZAI_API_KEY` for the models; without them the app uses keyword rules. `ELEVENLABS_API_KEY` is optional, for voice messages. `/ready` lists the models and transcribers that have a key.
 3. In CircleCI, add this repo as a project. In the project settings, set the environment variable `RENDER_DEPLOY_HOOK_URL` to the app service's deploy hook.
 4. Push to `main`. CircleCI tests the commit, then asks Render to deploy it.
 
@@ -195,3 +219,5 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 - Gemini's free tier may use what it is sent to improve Google's products. That is acceptable here only because all the data is invented.
 
 **Limits of the model handling.** A model that misreads a message can act on it, within the rules: if it took a question for "cancel", the customer's own order would be cancelled where the brand allows it. The daily budget is a safety net, not an exact limit: messages in flight together can each pass the check, and a request that times out is recorded as costing nothing, though the provider may bill it.
+
+**Limits of voice.** A transcriber can hear a word wrong. A wrong order number can only ever reach the same customer's own orders, but if it matched another of theirs, that one would be cancelled where the brand allows it. Tested so far with a computer voice only, not with real phone recordings.
