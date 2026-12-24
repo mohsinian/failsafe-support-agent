@@ -18,12 +18,28 @@ from app.config import settings
 from app.main import app, get_understander
 from app.setup_db import load_orders, setup_database
 from app.understanding import Understanding
-from tests.providers import ScriptedProvider
+from tests.providers import ScriptedModels, ScriptedProvider
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_real_models():
+    """A developer's .env may hold real keys. Tests must never use them."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(settings, "llm_api_key", "")
+        patch.setattr(settings, "llm_api_key_fallback", "")
+        yield
+
+
+class HiddenUrl(str):
+    """A connection string that a failing test prints without its password."""
+
+    def __repr__(self) -> str:
+        return "'<database url>'"
 
 
 @pytest.fixture(scope="session")
 def owner_url():
-    server = os.environ.get("TEST_DATABASE_URL") or settings.database_url
+    server = HiddenUrl(os.environ.get("TEST_DATABASE_URL") or settings.database_url)
     if not server:
         pytest.skip("no Postgres: set TEST_DATABASE_URL or DATABASE_URL")
     name = f"failsafe_test_{uuid.uuid4().hex[:10]}"
@@ -31,7 +47,7 @@ def owner_url():
     with psycopg.connect(server, autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(database))
     try:
-        url = make_conninfo(server, dbname=name)
+        url = HiddenUrl(make_conninfo(server, dbname=name))
         setup_database(url)
         yield url
     finally:
@@ -60,7 +76,7 @@ class ScriptedModel:
 def reset_data(owner_url: str) -> None:
     """Forget every message and reload the orders, so a case starts clean."""
     with psycopg.connect(owner_url) as conn:
-        conn.execute("TRUNCATE events, conversations, refunds, handovers, audit_log, orders")
+        conn.execute("TRUNCATE events, conversations, refunds, handovers, audit_log, llm_calls, orders")
         load_orders(conn)
 
 
@@ -111,6 +127,20 @@ def clean(app_pool, owner_url):
     """Fresh data, for tests that work on refunds directly."""
     reset_data(owner_url)
     return owner_url
+
+
+@pytest.fixture
+def model_server(monkeypatch):
+    """The real model code, pointed at a stand-in for both APIs."""
+    fake = ScriptedModels()
+    for name, value in {
+        "llm_api_key": "test-key", "llm_url": fake.url, "llm_timeout_seconds": 0.5,
+        "llm_api_key_fallback": "test-key", "llm_fallback_url": fake.url,
+        "llm_fallback_timeout_seconds": 0.5,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+    yield fake
+    fake.close()
 
 
 @pytest.fixture

@@ -1,7 +1,8 @@
-"""Payment providers for the tests.
+"""Stand-ins for the outside services, for the tests.
 
-`ScriptedProvider` fails exactly as a test tells it to. `running_mock` starts the
-client's real mock, unchanged, which fails at random.
+`ScriptedProvider` (payments) and `ScriptedModels` (the two language models)
+fail exactly as a test tells them to. `running_mock` starts the client's real
+payment mock, unchanged, which fails at random.
 """
 
 import json
@@ -51,6 +52,82 @@ def running_mock() -> Iterator[str]:
     finally:
         process.kill()
         process.wait()
+
+
+class ScriptedModels:
+    """Answers in the shapes of both model APIs, over real HTTP.
+
+    Each request takes the next word from that model's script (and "ok" when it
+    is empty): ok, 429, 500, 503, hang (answers after `delay` seconds), junk (not
+    JSON), shape (JSON we did not ask for), cut (stopped early) or blocked.
+    """
+
+    def __init__(self):
+        self.glm: list[str] = []
+        self.gemini: list[str] = []
+        self.answer: dict = {"intent": "order_lookup", "language": "en"}
+        self.requests: list[tuple[str, dict, dict]] = []  # (model, headers, body)
+        self.delay = 1.0
+        models = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/chat/completions":
+                    name, script = "glm", models.glm
+                elif self.path.endswith(":generateContent"):
+                    name, script = "gemini", models.gemini
+                else:
+                    return self.reply(404, {})
+                models.requests.append((name, dict(self.headers), body))
+                step = script.pop(0) if script else "ok"
+                if step == "hang":
+                    time.sleep(models.delay)
+                if step in ("429", "500", "503"):
+                    code = "1113" if name == "glm" else int(step)
+                    return self.reply(int(step), {"error": {"code": code, "message": "secret detail"}})
+                text = {"junk": "Sure! Here you go.", "shape": '{"intent": "dance"}'}.get(
+                    step, json.dumps(models.answer, ensure_ascii=False))
+                self.reply(200, models.glm_body(text, step) if name == "glm" else models.gemini_body(text, step))
+
+            def reply(self, code, body):
+                data = json.dumps(body).encode()
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except (BrokenPipeError, ConnectionError):
+                    pass  # the caller gave up waiting
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    @staticmethod
+    def glm_body(text: str, step: str) -> dict:
+        finish = {"cut": "length", "blocked": "sensitive"}.get(step, "stop")
+        return {
+            "choices": [{"finish_reason": finish, "message": {"content": text}}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 100,
+                      "prompt_tokens_details": {"cached_tokens": 200}},
+        }
+
+    @staticmethod
+    def gemini_body(text: str, step: str) -> dict:
+        usage = {"promptTokenCount": 1000, "candidatesTokenCount": 60, "thoughtsTokenCount": 40}
+        if step == "blocked":
+            return {"promptFeedback": {"blockReason": "SAFETY"}, "usageMetadata": usage}
+        finish = "MAX_TOKENS" if step == "cut" else "STOP"
+        candidate = {"finishReason": finish, "content": {"parts": [{"text": text}]}}
+        return {"candidates": [candidate], "usageMetadata": usage}
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
 
 
 class ScriptedProvider:

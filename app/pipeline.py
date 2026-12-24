@@ -69,6 +69,11 @@ def _process(scope: CustomerScope, event: Event, understander: Understander) -> 
     # Outside any transaction: a slow model must not hold locks or connections.
     understanding, source = _understand(understander, event.text, orders, policy.text if policy else "")
 
+    # Recorded on their own, so the cost is kept even if what follows fails.
+    if calls := getattr(understander, "calls", None):
+        with customer_session(scope) as session:
+            session.add_model_calls(event.event_id, calls)
+
     with customer_session(scope) as session:
         state, response = session.event_state(event.event_id, lock=True)
         if state == "done":
@@ -103,6 +108,9 @@ def _act(
         decision = Decision("superseded", understanding.intent, "superseded")
     else:
         decision = decide(understanding, event.text, orders, rules, session.refunds())
+    if source == KeywordRules.name and decision.outcome == "handover":
+        # The rules hand over because they cannot read the message, not because anyone asked.
+        decision = handover("no model was available to read the message", "handover")
 
     # A policy answer (alone, or after an order's status) is model-written text.
     answer = ""

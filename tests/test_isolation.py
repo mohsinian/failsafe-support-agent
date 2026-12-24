@@ -203,4 +203,5 @@ def test_the_loaded_orders_are_the_cleaned_ones(owner_url):
 def test_ready_answers_once_the_app_role_can_reach_the_tables(app_pool, monkeypatch):
     # A payment provider that is down does not make the service unready.
     monkeypatch.setattr(settings, "payments_url", "http://127.0.0.1:9")
-    assert TestClient(app).get("/ready").json() == {"database": "ok", "payments": "unreachable"}
+    expected = {"database": "ok", "payments": "unreachable", "models": []}
+    assert TestClient(app).get("/ready").json() == expected

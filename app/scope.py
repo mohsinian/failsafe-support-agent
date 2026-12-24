@@ -115,6 +115,20 @@ class CustomerSession:
             (self.scope.tenant, event_id, refund_id, action, Jsonb(inputs), outcome, policy_version),
         )
 
+    def add_model_calls(self, event_id: str, calls: list) -> None:
+        """Record what each request to a model cost (app/llm.py)."""
+        with self.conn.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO llm_calls (tenant, event_id, provider, model, input_tokens, "
+                "output_tokens, cost_usd, latency_ms, result) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [
+                    (self.scope.tenant, event_id, c.provider, c.model, c.input_tokens,
+                     c.output_tokens, c.cost_usd, c.latency_ms, c.result)
+                    for c in calls
+                ],
+            )
+
     # Messages: duplicates and ordering
 
     def claim_event(self, event: Event, lease_seconds: int) -> bool:

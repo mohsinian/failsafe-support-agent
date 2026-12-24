@@ -42,6 +42,8 @@ def start_app(database_url: str, mock_url: str, timeout: float, lease: float) ->
         "DATABASE_URL": database_url,
         "PAYMENTS_URL": mock_url,
         "APPROVERS": "",
+        "LLM_API_KEY": "",  # never a real model, whatever .env holds
+        "LLM_API_KEY_FALLBACK": "",
         "REFUND_WORKERS": "4",
         "REFUND_POLL_SECONDS": "0.2",
         "REFUND_RETRY_BASE_SECONDS": "0.2",

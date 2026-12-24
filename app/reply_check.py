@@ -13,6 +13,7 @@ from app.scope import StoredOrder
 
 NUMBER = re.compile(r"[0-9]+")
 PHONE = re.compile(r"(?:[0-9][\s-]?){10,}")
+LINK = re.compile(r"https?://|www\.", re.IGNORECASE)
 # "Has been refunded", "I have cancelled", and the Bangla and Banglish for "done".
 CLAIMS_ACTION = re.compile(
     r"\b(has|have) been (refunded|cancelled|canceled|approved|changed)\b"
@@ -36,6 +37,8 @@ def problem_with(
     plain = answer.translate(BANGLA_DIGITS)
     if PHONE.search(plain):
         return "contains a phone number"
+    if LINK.search(plain) and not LINK.search(policy_text):
+        return "contains a link"
     if set(order_numbers_in(plain)) - {order.order_id for order in orders}:
         return "names an order that is not this customer's"
     if CLAIMS_ACTION.search(answer):

@@ -6,6 +6,7 @@ functions implement are in the plan, sections 5.3 and 5.4.
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass, replace
 
 from app.policies import PolicyRules
@@ -194,6 +195,9 @@ def quoted_address(address: str | None, message: str) -> str | None:
         return None
 
     def squash(value: str) -> str:
+        # The same Bangla letter can be stored as one code point or two, and a
+        # model may write ৫ as 5: neither makes it a different address.
+        value = unicodedata.normalize("NFC", value).translate(BANGLA_DIGITS)
         return " ".join(value.split()).casefold()
 
     return address.strip() if squash(address) in squash(message) else None

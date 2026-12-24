@@ -12,7 +12,7 @@ import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-from app import approval_routes, db, payments, policy_routes, worker
+from app import approval_routes, db, llm, payments, policy_routes, worker
 from app.config import settings
 from app.pipeline import handle_event
 from app.schemas import Event
@@ -49,8 +49,9 @@ def database_unreachable(request, error):
 
 
 def get_understander() -> Understander:
-    """Keyword rules until the models are connected. Tests swap in a scripted fake."""
-    return KeywordRules()
+    """The models that have a key, made anew per message. With none, keyword rules."""
+    models = llm.configured()
+    return llm.ModelChain(models) if models else KeywordRules()
 
 
 @app.get("/health")
@@ -61,15 +62,20 @@ def health():
 
 @app.get("/ready")
 def ready():
-    """Can the service reach its database? Also reports the payment provider.
+    """Can the service reach its database? Also reports the payment provider and
+    which models have a key (not whether they answer: that would cost money).
 
-    A payment outage does not make the service unready: messages are still
-    answered, and refunds wait in the database.
+    A payment or model outage does not make the service unready: messages are
+    still answered, and refunds wait in the database.
     """
     status = db.database_status()
     if status != "ok":
         raise HTTPException(503, detail={"database": status})
-    return {"database": status, "payments": "ok" if payments.reachable() else "unreachable"}
+    return {
+        "database": status,
+        "payments": "ok" if payments.reachable() else "unreachable",
+        "models": [model.model for model in llm.configured()],
+    }
 
 
 @app.post("/webhook")

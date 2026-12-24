@@ -42,10 +42,13 @@ BANGLISH_WORDS = {
     "amar", "apnar", "ami", "kobe", "koto", "din", "chai", "korbo", "korte", "taka",
     "ferot", "ache", "ki", "kothay", "hobe", "bhai", "er", "ta", "te",
 }
-# Anything that asks for a change goes to a person when no model is available.
+# Anything that asks for a change, or reports a problem, goes to a person when no
+# model is available.
 CHANGE_WORDS = (
     "cancel", "refund", "return", "address", "change", "money back", "batil", "ferot",
     "thikana", "বাতিল", "ফেরত", "ঠিকানা", "পরিবর্তন", "রিফান্ড", "ক্যান্সেল",
+    "damage", "broken", "torn", "expired", "wrong", "noshto", "chhera", "bhanga",
+    "নষ্ট", "ছেঁড়া", "ভাঙা",
 )
 PERSON_WORDS = ("human", "agent", "person", "manager", "manush", "মানুষ", "প্রতিনিধি")
 LOOKUP_WORDS = (
