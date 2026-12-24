@@ -68,6 +68,7 @@ class ScriptedModels:
         self.answer: dict = {"intent": "order_lookup", "language": "en"}
         self.requests: list[tuple[str, dict, dict]] = []  # (model, headers, body)
         self.delay = 1.0
+        self.latency = 0.0  # every answer takes this long, as a real model's would
         models = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -89,8 +90,13 @@ class ScriptedModels:
                 if step in ("429", "500", "503"):
                     code = "1113" if name == "glm" else int(step)
                     return self.reply(int(step), {"error": {"code": code, "message": "secret detail"}})
+                time.sleep(models.latency)
+                answer = models.answer
+                if callable(answer):  # decide from the customer's message
+                    request = body["messages"][1]["content"] if name == "glm" else body["contents"][0]["parts"][0]["text"]
+                    answer = answer(json.loads(request)["message"])
                 text = {"junk": "Sure! Here you go.", "shape": '{"intent": "dance"}'}.get(
-                    step, json.dumps(models.answer, ensure_ascii=False))
+                    step, json.dumps(answer, ensure_ascii=False))
                 self.reply(200, models.glm_body(text, step) if name == "glm" else models.gemini_body(text, step))
 
             def reply(self, code, body):

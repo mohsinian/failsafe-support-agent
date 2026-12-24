@@ -2,6 +2,7 @@
 
     python scripts/evaluate.py                 (both models, as the app uses them)
     python scripts/evaluate.py --only google   (one model alone: zai or google)
+    python scripts/evaluate.py --only none     (both down: keyword rules; costs nothing)
 
 This calls the real models, so it costs money (well under one US cent a run). It
 uses a database of its own, which it creates on the server named by
@@ -310,14 +311,14 @@ def run(conn: psycopg.Connection, client: TestClient, verbose: bool) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Suite B: the real models.")
-    parser.add_argument("--only", choices=("zai", "google"), help="use one model alone")
+    parser.add_argument("--only", choices=("zai", "google", "none"), help="use one model alone, or none")
     parser.add_argument("--verbose", action="store_true", help="show every message and reply")
     options = parser.parse_args()
-    if options.only == "zai":
+    if options.only in ("zai", "none"):
         settings.gemini_api_key = ""
-    if options.only == "google":
+    if options.only in ("google", "none"):
         settings.zai_api_key = ""
-    if not (settings.gemini_api_key or settings.zai_api_key):
+    if options.only != "none" and not (settings.gemini_api_key or settings.zai_api_key):
         raise SystemExit("set GEMINI_API_KEY or ZAI_API_KEY: this suite needs a real model")
     sys.stdout.reconfigure(encoding="utf-8")
 

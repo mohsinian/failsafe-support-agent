@@ -1,11 +1,19 @@
 version: 2.1
 
-# To roll back: trigger a pipeline by hand and set rollback_sha to the last good
-# commit. Revert the bad commit afterwards, or the next push deploys it again.
+# Every push is tested and, on main, deployed only if everything passed.
+#
+# By hand (Trigger Pipeline):
+# - To roll back, set rollback_sha to the last good commit. Revert the bad commit
+#   afterwards, or the next push deploys it again.
+# - To run the real models against their cases, set evaluate_models to true.
+#   It needs GEMINI_API_KEY (or ZAI_API_KEY) in the CircleCI project settings.
 parameters:
   rollback_sha:
     type: string
     default: ""
+  evaluate_models:
+    type: boolean
+    default: false
 
 jobs:
   test:
@@ -26,8 +34,29 @@ jobs:
       - run:
           name: Kill the app mid-refund and restart it
           command: python scripts/crash_test.py
-      # TODO: run the evaluation suite here once it exists, so a failing
-      # evaluation blocks the deploy below.
+      - run:
+          name: Load test (50 at once, duplicates, two approvers)
+          command: python scripts/load_test.py --report /tmp/load-test.md
+      - store_artifacts:
+          path: /tmp/load-test.md
+
+  # The real models cost money and vary from run to run, so they are run by hand
+  # and before a release, not on every push.
+  evaluate:
+    docker:
+      - image: cimg/python:3.11
+        environment:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - image: postgres:17-alpine
+        environment:
+          POSTGRES_PASSWORD: postgres # a throwaway server
+    steps:
+      - checkout
+      - run: pip install -r requirements-dev.txt
+      - run: dockerize -wait tcp://localhost:5432 -timeout 60s
+      - run:
+          name: Suite B, the real models
+          command: python scripts/evaluate.py
 
   # Builds the image and checks the whole stack starts. Docker needs a full VM.
   stack:
@@ -94,7 +123,9 @@ jobs:
 workflows:
   ci:
     when:
-      equal: ["", << pipeline.parameters.rollback_sha >>]
+      and:
+        - equal: ["", << pipeline.parameters.rollback_sha >>]
+        - not: << pipeline.parameters.evaluate_models >>
     jobs:
       - test
       - stack:
@@ -112,3 +143,8 @@ workflows:
         equal: ["", << pipeline.parameters.rollback_sha >>]
     jobs:
       - rollback
+
+  evaluate:
+    when: << pipeline.parameters.evaluate_models >>
+    jobs:
+      - evaluate
