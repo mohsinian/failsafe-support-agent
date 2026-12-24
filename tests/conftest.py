@@ -133,9 +133,13 @@ def clean(app_pool, owner_url):
 def model_server(monkeypatch):
     """The real model code, pointed at a stand-in for both APIs."""
     fake = ScriptedModels()
+    # Every setting the tests rely on, so a developer's .env cannot change the result.
     for name, value in {
-        "gemini_api_key": "test-key", "gemini_url": fake.url, "gemini_timeout_seconds": 0.5,
-        "zai_api_key": "test-key", "zai_url": fake.url, "zai_timeout_seconds": 0.5,
+        "gemini_api_key": "test-key", "gemini_model": "gemini-3.5-flash-lite",
+        "gemini_url": fake.url, "gemini_timeout_seconds": 0.5,
+        "zai_api_key": "test-key", "zai_model": "glm-4.7-flash",
+        "zai_url": fake.url, "zai_timeout_seconds": 0.5,
+        "llm_daily_budget_usd": 1.0,
     }.items():
         monkeypatch.setattr(settings, name, value)
     yield fake
