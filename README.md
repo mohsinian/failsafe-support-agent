@@ -4,7 +4,7 @@ A customer support agent for a retail group with three brands. It answers order 
 
 **Status: in progress.** The orders export is cleaned, [reported on](docs/orders-cleaning-report.md) and loaded into Postgres, where one customer cannot read another's rows. The brands' policies are stored as versions with a start date.
 
-`POST /webhook` handles a message: it looks up, cancels, changes an address, opens a refund request or hands over, and never acts twice on a redelivery. Approved refunds are paid through the client's mock by background workers, and people approve them on a page or an API. No model is connected yet, so the live app uses keyword rules, which only look orders up or hand over.
+`POST /webhook` handles a message: it looks up, cancels, changes an address, opens a refund request or hands over, and never acts twice on a redelivery. Approved refunds are paid through the client's mock by background workers, and people approve them on a page or an API. A language model reads each message, with a second one as fallback; without either, keyword rules only look orders up or hand over.
 
 ## Run it locally
 
@@ -60,6 +60,22 @@ curl.exe -H "Content-Type: application/json" -d '@message.json' http://localhost
 
 `message.json` holds one line of `assignment/fde-data-pack/events.jsonl`. The same `event_id` sent again returns the stored reply with `"duplicate": true`.
 
+## The models
+
+Set `LLM_API_KEY` (a Z.ai Standard API key, for GLM-5.3-Flash) and `LLM_API_KEY_FALLBACK` (a Gemini key, for Gemini 3.5 Flash-Lite) in `.env`. Either alone works, and with neither the app still runs.
+
+**What a model does.** It gets the message, today's date, this customer's orders (no phone number) and the brand's policy, and answers with a small JSON form: what is wanted, in which language, which order. It cannot do anything. The code decides from the database and the brand's rules, and picks the order to change from what the customer wrote. The only model-written text a customer sees is an answer to a policy question, and it is sent only if every number in it can be traced to the policy or their orders.
+
+**When a model fails.** Slow (8 seconds, then 6), down, blocked, cut short or not the shape asked for: the next model is tried, once each (the last one once more if it only says it is overloaded). With none left, or after `LLM_DAILY_BUDGET_USD` is spent in a day, keyword rules take over. They change nothing: an order can be looked up, and everything else goes to a person, which the reply says. Every request is recorded in `llm_calls` with its tokens, cost and time.
+
+To check the real models against the cases they should understand (it calls them, so it costs money, though well under a US cent):
+
+```powershell
+.venv\Scripts\python scripts\evaluate.py
+```
+
+Add `--only zai` or `--only google` to try one model alone.
+
 ## Approve a refund
 
 Approvers are listed in the `APPROVERS` setting (see `.env.example`) and see only their own brands. Open `/approvals` and sign in with the name and token, or use the API:
@@ -88,7 +104,7 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 |---|---|
 | `app/` | The service (FastAPI) |
 | `tests/` | Automated tests |
-| `scripts/` | The kill-and-restart test |
+| `scripts/` | The kill-and-restart test and the real-model evaluation |
 | `docs/` | Reports and written documents |
 | `assignment/fde-data-pack/` | The client's data, byte-for-byte as received. All names and numbers are invented. |
 | `Dockerfile`, `docker-compose.yml` | One image; app, mock and database |
@@ -98,7 +114,7 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 ## Deploy (Render and Neon)
 
 1. Create a Neon Postgres project in the Singapore region.
-2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service. For `DATABASE_URL`, use Neon's direct connection string (turn "Connection pooling" off, so the hostname has no `-pooler`): the app keeps its own pool. Set `APPROVERS` to the people who may approve refunds; without it nobody can.
+2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service. For `DATABASE_URL`, use Neon's direct connection string (turn "Connection pooling" off, so the hostname has no `-pooler`): the app keeps its own pool. Set `APPROVERS` to the people who may approve refunds; without it nobody can. Set `LLM_API_KEY` and `LLM_API_KEY_FALLBACK` for the models; without them the app uses keyword rules. `/ready` lists the models that have a key.
 3. In CircleCI, add this repo as a project. In the project settings, set the environment variable `RENDER_DEPLOY_HOOK_URL` to the app service's deploy hook.
 4. Push to `main`. CircleCI tests the commit, then asks Render to deploy it.
 
@@ -111,3 +127,6 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 - Render may restart a free service at any time. The mock forgets its refunds when that happens.
 - The refund workers look for work every 2 seconds (`REFUND_POLL_SECONDS`), so Neon never goes to sleep while the app is up: about 42 of the free plan's 100 compute hours a week.
 - The mock is reachable by anyone who knows its URL, and has no sign-in: a stranger could record a refund there, which the app would then treat as already paid. A real provider would require a secret key.
+- Gemini's free tier may use what it is sent to improve Google's products. That is acceptable here only because all the data is invented.
+
+**Limits of the model handling.** A model that misreads a message can act on it, within the rules: if it took a question for "cancel", the customer's own order would be cancelled where the brand allows it. The daily budget is a safety net, not an exact limit: messages in flight together can each pass the check, and a request that times out is recorded as costing nothing, though the provider may bill it.
