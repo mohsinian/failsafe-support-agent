@@ -14,6 +14,8 @@ It fails if a message was handled twice, its copies got different replies, two a
 
 ## Result: passed
 
+The same checks passed in CI and on a PC.
+
 | Measure | Value |
 |---|---|
 | Deliveries (200 messages, with duplicates) | 300 |
@@ -21,21 +23,21 @@ It fails if a message was handled twice, its copies got different replies, two a
 | Refunds decided by two approvers at once | 50, one decision each |
 | Payments at the provider | 100, none twice |
 | Refunds succeeded / needing a person | 100 / 0 |
-| Told "still working, send again" (202) / "send it again" (503) | 7 / 0 |
 
-## Speed, and what limits it
+## Speed
 
-Measured on a PC in Bangladesh with the database in Singapore, about 65 ms away for every query:
+| Measure | In CI: Postgres on the same machine | On a PC in Bangladesh, database in Singapore |
+|---|---|---|
+| Messages per second | 25.7 | 2.9 |
+| Reply time, median | 1.14 s | 10.4 s |
+| Reply time, 95th percentile | 1.50 s | 12.6 s |
+| Reply time, slowest delivery | 1.72 s | 15.2 s |
+| Told "still working, send again" (202) / "send it again" (503) | 0 / 0 | 7 / 0 |
+| Time to pay all 100 refunds after approval | 103 s | 73 s |
 
-| Measure | Value |
-|---|---|
-| Messages per second | 2.9 |
-| Reply time, median / 95th percentile / slowest | 10.4 s / 12.6 s / 15.2 s |
-| Time to pay all 100 refunds after approval | 73 s |
+Each reply includes the stand-in model's 1 second, so with the database next to the app the service itself adds about 0.14 s at the median. The target was a reply within 8 seconds at the 95th percentile; a real model adds its own time (5.6 s at the 95th percentile for Gemini, in the evaluation run).
 
-These times are **not** what a deployment would show, and they miss the 8 second target. A message takes a few dozen queries, so at 65 ms each it holds a database connection for seconds, and 50 messages queue for the 10 connections. The first limit is therefore the database connections, not the threads (100) or the model.
-
-With the app and the database in the same region, a query takes a millisecond or two, so the same work holds a connection for well under a tenth of a second. CI runs this test on every push with Postgres on the same machine; the numbers are in the `test` job's `load-test.md` artifact.
+The second column is **not** what a deployment would show. It is here because it shows the first limit: a message takes a few dozen queries, so at about 65 ms each it holds a database connection for seconds, and 50 messages queue for the 10 connections. Not the threads (100), and not the model. The time to pay depends mostly on how often the mock happens to answer late.
 
 ## What it does not show
 

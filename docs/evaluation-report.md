@@ -32,7 +32,7 @@ The 27 cases the rules missed all went to a person: no order was changed and no 
 
 ## Suite A: 333 automated tests on real Postgres
 
-All 333 passed on 24 December.
+All 333 passed on 24 December, on a PC and in CI.
 
 | Area | Tests | What they hold |
 |---|---|---|

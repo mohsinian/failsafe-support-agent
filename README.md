@@ -140,7 +140,7 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 
 **Database roles.** `DATABASE_URL` belongs to the database owner. Before the app starts, `app/setup_db.py` uses it to apply the migrations, load the data and set the passwords of two restricted roles (derived from the owner's, so there is nothing extra to configure). The app logs in as `agent_customer`, which row-level security limits to one customer of one brand at a time. The owner's string is still in the app's environment; in production, setup would run as a separate step.
 
-**The release gate.** `deploy` runs only when the tests, the crash test, the load test and the container stack all pass. `/health` shows the commit that is live.
+**The release gate.** `deploy` runs only when the tests, the crash test, the load test and the container stack all pass. `/health` shows the commit that is live. Tried on 24 December: a commit that removed a safety check (`9d2182c`) failed two tests in CircleCI, so the stack and deploy jobs never ran and the live service kept the commit before it.
 
 **Rollback.** In CircleCI, choose Trigger Pipeline, pick the branch `main`, put the full 40-character SHA of the last good commit in `rollback_sha`, and run it. Render serves that commit about a minute later, and `/health` shows it. Then revert the bad commit, or the next push deploys it again. A rollback does not undo database migrations. The recent ones only add, so the commit before still runs; rolling back across several releases has not been tried.
 
