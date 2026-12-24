@@ -19,7 +19,7 @@ Both, on Friday of week 2: a rehearsal of a model outage and a provider outage i
 
 - A free-chatting agent that can call tools by itself.
 - More automatic refunds than today's one case.
-- Voice messages, or a model that approves anything from a photo.
+- A model that approves anything from a photo.
 - Fine-tuning, a vector database, per-brand code, or a JavaScript front end.
 
 ## How I check their work

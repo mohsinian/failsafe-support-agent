@@ -14,7 +14,7 @@ You asked for an agent that handles everything next week. I can give you a safe 
 **Not next week:**
 - "Everything." Where a policy is silent (Aurora cancellations and address changes, for example), a person answers.
 - Automatic refunds, except when we cancel a small prepaid order ourselves.
-- Photos or voice messages.
+- Relying on photos or voice messages. The agent accepts both, but has only been tried with test files.
 
 **Why:** mistakes here cost money and trust. Last week 12 refunds were paid twice (BDT 16,510), and last month a customer was told about another brand's order. This version is built so that neither can happen again, and it has been tested against failures. It has not yet met your real customers.
 

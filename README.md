@@ -100,7 +100,7 @@ curl.exe -H "Content-Type: application/json" -d '@message.json' http://localhost
 
 ## Send a voice message
 
-A message carries `text` or `audio`, never both:
+A spoken message carries `audio` in place of `text`:
 
 ```json
 "audio": {"mime_type": "audio/ogg", "data": "<the recording in base64>"}
@@ -121,13 +121,36 @@ The recording is written down by Gemini, or by ElevenLabs if Gemini fails (`ELEV
 
 The recording is not stored. The audit log keeps what was heard, who heard it, and the recording's size and fingerprint. It is sent inside the request and never fetched from a link, so a sender cannot make the server open an address of their choice.
 
+## Send a photo of a damaged item
+
+A message may carry an `image`, with or without words in `text`:
+
+```json
+"image": {"mime_type": "image/jpeg", "data": "<the picture in base64>"}
+```
+
+JPEG, PNG and WebP are accepted, up to about 3 MB. The sample pictures are drawings, not photographs:
+
+```powershell
+python scripts\send_photo.py samples\photos\torn-saree.jpg --text "ORD-2001 arrived torn, I want my money back"
+```
+
+The photo is for the person who decides about the refund:
+
+- It goes to the order named in the words, or else to the customer's refund that is waiting, or their only order. If that does not settle it, they are asked for the order number.
+- A vision model (GLM, then Gemini) reports whether the ordered item is in it, whether damage can be seen, and anything to be careful about, such as a screenshot or writing that gives instructions. It is shown the picture and the item's name, nothing else.
+- The approval page shows the picture and that report. **Nothing acts on the report:** it cannot approve, reject or pay, and the customer is never told what it said.
+- Where the policy asks for a photo (Aurora's damaged items), the refund is not approved until one has arrived, unless the approver chooses "Approve without photo", which is recorded.
+
+Before anything looks at it, the picture is made into a new JPEG no larger than 1,600 pixels, so only the pixels are kept: not the file's hidden data, such as where it was taken. It is stored in the database, at most 5 for an order, and served only to approvers of that brand. Like a recording, it comes inside the request and is never fetched from a link.
+
 ## The models
 
 Set `ZAI_API_KEY` (a Z.ai Standard API key, for GLM-5.3-Flash, asked first) and `GEMINI_API_KEY` (for Gemini 3.5 Flash-Lite, asked if GLM fails) in `.env`. Either alone works, and with neither the app still runs.
 
 GLM-5.3-Flash needs a paid Z.ai balance. Without one, every message falls through to Gemini. `ZAI_MODEL=glm-4.7-flash` is free, but often too busy to answer.
 
-**What a model does.** It gets the message, today's date, this customer's orders (no phone number) and the brand's policy, and answers with a small JSON form: what is wanted, in which language, which order. It cannot do anything. The code decides from the database and the brand's rules, and picks the order to change from what the customer wrote. A customer sees two kinds of model-written text: an answer to a policy question, sent only if every number in it can be traced to the policy or their orders, and their own voice message written down.
+**What a model does.** It gets the message, today's date, this customer's orders (no phone number) and the brand's policy, and answers with a small JSON form: what is wanted, in which language, which order. It cannot do anything. The code decides from the database and the brand's rules, and picks the order to change from what the customer wrote. A customer sees two kinds of model-written text: an answer to a policy question, sent only if every number in it can be traced to the policy or their orders, and their own voice message written down. What a model says about a photo goes to approvers only.
 
 **When a model fails.** Slow (8 seconds, then 6), down, blocked, cut short or not the shape asked for: the next model is tried. If none answers, one that said it was overloaded is tried once more. With none left, or after `LLM_DAILY_BUDGET_USD` is spent in a day, keyword rules take over. They change nothing: an order can be looked up, and everything else goes to a person, which the reply says. Every request is recorded in `llm_calls` with its tokens, cost and time.
 
@@ -151,7 +174,7 @@ curl.exe -u reviewer:local-demo-token-change-me http://localhost:8000/api/refund
 curl.exe -u reviewer:local-demo-token-change-me -H "Content-Type: application/json" -d '@decision.json' http://localhost:8000/api/refunds/1/decision
 ```
 
-`decision.json` holds `{"decision": "approve"}`. The decision is `approve`, `reject`, or `retry` for a refund whose payment needs a person. The first decision wins; a later one gets 409 with who made it.
+`decision.json` holds `{"decision": "approve"}`. The decision is `approve`, `reject`, or `retry` for a refund whose payment needs a person. The first decision wins; a later one gets 409 with who made it. A damaged-item refund still waiting for its photo also gets 409, unless the body says `"without_photo": true`.
 
 **How a refund is paid.** A worker marks the row `sending`, then asks the provider what it has for that order. Only if the answer is "nothing" does it send the money, with one idempotency key per order. A refusal or a missing answer is retried after 1, 2, 4 … 60 seconds, eight times, and then a person is asked. Because the row is saved before the provider is called, a restarted app carries on where it stopped.
 
@@ -190,8 +213,9 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 |---|---|
 | `app/` | The service (FastAPI) |
 | `tests/` | Automated tests |
-| `scripts/` | The senders for samples and recordings, the kill-and-restart test, the load test and the real-model evaluation |
+| `scripts/` | The senders for samples, recordings and photos, the kill-and-restart test, the load test and the real-model evaluation |
 | `samples/voice/` | Two recordings to try, made with a computer voice |
+| `samples/photos/` | Two drawings to try in place of photos, one with writing on it that gives orders |
 | `docs/` | Reports and written documents |
 | `assignment/fde-data-pack/` | The client's data, byte-for-byte as received. All names and numbers are invented. |
 | `Dockerfile`, `docker-compose.yml` | One image; app, mock and database |
@@ -221,3 +245,5 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 **Limits of the model handling.** A model that misreads a message can act on it, within the rules: if it took a question for "cancel", the customer's own order would be cancelled where the brand allows it. The daily budget is a safety net, not an exact limit: messages in flight together can each pass the check, and a request that times out is recorded as costing nothing, though the provider may bill it.
 
 **Limits of voice.** A transcriber can hear a word wrong. A wrong order number can only ever reach the same customer's own orders, but if it matched another of theirs, that one would be cancelled where the brand allows it. Tested so far with a computer voice only, not with real phone recordings.
+
+**Limits of the photo check.** A photo proves little: it can be old, taken from the internet or edited, and the model can be wrong. The service only points out the very same file sent for two orders. The check has been tried with drawings, not with real photos.
