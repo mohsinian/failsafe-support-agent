@@ -14,8 +14,11 @@ SAMPLE_EVENTS = (DATA_PACK / "events.jsonl").read_text(encoding="utf-8").splitli
 client = TestClient(app)
 
 
-def test_health():
-    assert client.get("/health").json() == {"status": "ok"}
+def test_health(monkeypatch):
+    monkeypatch.delenv("RENDER_GIT_COMMIT", raising=False)
+    assert client.get("/health").json() == {"status": "ok", "commit": ""}
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "0123456789abcdef")
+    assert client.get("/health").json() == {"status": "ok", "commit": "0123456"}
 
 
 def test_ready_reports_a_missing_database():

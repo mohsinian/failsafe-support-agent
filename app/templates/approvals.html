@@ -1,92 +1,95 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Refund approvals</title>
-<style>
-  body { font-family: system-ui, sans-serif; margin: 1.5rem; color: #1a1a1a; background: #fff; }
-  h2 { font-size: 1.1rem; margin-top: 2rem; }
-  .scroll { overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
-  th, td { border-bottom: 1px solid #ddd; padding: .5rem .6rem; text-align: left; vertical-align: top; }
-  th { background: #f5f5f5; }
-  .keep, td:last-child { white-space: nowrap; }
-  form { display: inline; }
-  button { padding: .35rem .8rem; cursor: pointer; }
-  .message { background: #eef6ee; border: 1px solid #bcd8bc; padding: .6rem .9rem; }
-  .muted { color: #666; }
-</style>
-</head>
-<body>
-<h1>Refund approvals</h1>
-<p class="muted">Signed in as {{ approver.name }} ({{ approver.brands | join(", ") }})</p>
+{% extends "base.html" %}
+{% block title %}Refund approvals{% endblock %}
+{% block heading %}Refund approvals{% endblock %}
+{% block on_approvals %}aria-current="page"{% endblock %}
 
-{% if message == "saved" %}<p class="message">Your decision was saved.</p>
-{% elif message == "already" %}<p class="message">Someone else had already decided that refund. Nothing was changed.</p>
-{% elif message == "missing" %}<p class="message">That refund does not exist.</p>{% endif %}
+{% block content %}
+{% if message == "saved" %}<p class="message" role="status">Your decision was saved.</p>
+{% elif message == "already" %}<p class="message" role="status">Someone else had already decided that refund. Nothing was changed.</p>
+{% elif message == "missing" %}<p class="message" role="status">That refund does not exist.</p>{% endif %}
 
-{% macro button(refund, decision, label) %}
-<form method="post" action="/approvals/{{ refund.id }}">
+{% macro money(amount) %}BDT {{ "{:,}".format(amount) }}{% endmacro %}
+
+{% macro button(refund, decision, label, style, question) %}
+<form method="post" action="/approvals/{{ refund.id }}" data-confirm="{{ question }}">
   <input type="hidden" name="csrf" value="{{ approver.csrf_token }}">
   <input type="hidden" name="decision" value="{{ decision }}">
-  <button type="submit">{{ label }}</button>
+  <button type="submit" class="{{ style }}">{{ label }}</button>
 </form>
 {% endmacro %}
 
+{% macro history(refund) %}<a href="/audit?refund_id={{ refund.id }}" title="History">#{{ refund.id }}</a>{% endmacro %}
+
 {% macro order_cells(refund) %}
-<td>{{ refund.id }}</td>
-<td>{{ refund.tenant }}</td>
-<td class="keep">{{ refund.order_id }}<br><span class="muted">{{ refund.item or "item unknown" }}</span></td>
-<td class="keep">BDT {{ refund.amount_bdt }}</td>
-<td>{{ refund.order_status or "unknown" }}, {{ refund.payment or "unknown" }}<br><span class="muted">{{ refund.phone }}</span></td>
+<td data-label="Refund">{{ history(refund) }}</td>
+<td data-label="Order" class="wrap"><span class="nowrap">{{ refund.order_id }}</span> <span class="muted">{{ refund.tenant }}</span><br>{{ refund.item or "item unknown" }}</td>
+<td data-label="Amount" class="nowrap"><strong>{{ money(refund.amount_bdt) }}</strong></td>
+<td data-label="Order status, payment, phone">{{ refund.order_status or "unknown" }}, {{ refund.payment or "unknown" }}<br><span class="muted nowrap">{{ refund.phone }}</span></td>
 {% endmacro %}
 
-<h2>Waiting for approval ({{ waiting | length }})</h2>
+<h2>Waiting for approval <span class="count">{{ waiting | length }}</span></h2>
+<div class="card">
 {% if waiting %}
-<div class="scroll"><table>
-  <tr><th>#</th><th>Brand</th><th>Order</th><th>Amount</th><th>Order status, payment, phone</th><th>Why it is here</th><th>Decision</th></tr>
+<table>
+  <thead><tr><th>#</th><th>Order</th><th>Amount</th><th>Status, payment, phone</th><th>Why it is here</th><th>Decision</th></tr></thead>
+  <tbody>
   {% for refund in waiting %}
   <tr>
     {{ order_cells(refund) }}
-    <td>{{ refund.reason }}</td>
-    <td>{{ button(refund, "approve", "Approve") }} {{ button(refund, "reject", "Reject") }}</td>
+    <td data-label="Why it is here" class="wrap">{{ refund.reason }}</td>
+    <td data-label="Decision"><div class="actions">
+      {{ button(refund, "approve", "Approve", "primary",
+                "Approve BDT {:,} for order {}? The payment is then sent and cannot be undone.".format(refund.amount_bdt, refund.order_id)) }}
+      {{ button(refund, "reject", "Reject", "danger",
+                "Reject the refund for order {}? This cannot be undone.".format(refund.order_id)) }}
+    </div></td>
   </tr>
   {% endfor %}
-</table></div>
-{% else %}<p class="muted">Nothing is waiting.</p>{% endif %}
+  </tbody>
+</table>
+{% else %}<p class="empty">Nothing is waiting.</p>{% endif %}
+</div>
 
-<h2>Payment needs a person ({{ review | length }})</h2>
+<h2>Payment needs a person <span class="count">{{ review | length }}</span></h2>
+{% if review %}<p class="muted">The provider did not confirm these. Check its records. "Try again" checks them before paying.</p>{% endif %}
+<div class="card">
 {% if review %}
-<p class="muted">The provider did not confirm these. Check its records. "Try again" checks them before paying.</p>
-<div class="scroll"><table>
-  <tr><th>#</th><th>Brand</th><th>Order</th><th>Amount</th><th>Order status, payment, phone</th><th>Problem</th><th>Decision</th></tr>
+<table>
+  <thead><tr><th>#</th><th>Order</th><th>Amount</th><th>Status, payment, phone</th><th>Problem</th><th>Decision</th></tr></thead>
+  <tbody>
   {% for refund in review %}
   <tr>
     {{ order_cells(refund) }}
-    <td>{{ refund.note }} <span class="muted">({{ refund.attempts }} attempts)</span></td>
-    <td>{{ button(refund, "retry", "Try again") }}</td>
+    <td data-label="Problem" class="wrap">{{ refund.note }} <span class="muted">({{ refund.attempts }} attempt{{ "" if refund.attempts == 1 else "s" }})</span></td>
+    <td data-label="Decision">
+      {{ button(refund, "retry", "Try again", "",
+                "Try to pay order {} again? The provider is asked first.".format(refund.order_id)) }}
+    </td>
   </tr>
   {% endfor %}
-</table></div>
-{% else %}<p class="muted">Nothing is stuck.</p>{% endif %}
+  </tbody>
+</table>
+{% else %}<p class="empty">Nothing is stuck.</p>{% endif %}
+</div>
 
 <h2>Recent</h2>
+<div class="card">
 {% if others %}
-<div class="scroll"><table>
-  <tr><th>#</th><th>Brand</th><th>Order</th><th>Amount</th><th>State</th><th>Decided by</th><th>Provider reference</th></tr>
+<table>
+  <thead><tr><th>#</th><th>Order</th><th>Amount</th><th>State</th><th>Decided by</th><th>Provider reference</th></tr></thead>
+  <tbody>
   {% for refund in others %}
   <tr>
-    <td>{{ refund.id }}</td>
-    <td>{{ refund.tenant }}</td>
-    <td>{{ refund.order_id }}</td>
-    <td>BDT {{ refund.amount_bdt }}</td>
-    <td>{{ refund.state }}</td>
-    <td>{{ refund.decided_by or "automatic" }}</td>
-    <td class="muted">{{ refund.provider_refund_id or "" }}</td>
+    <td data-label="Refund">{{ history(refund) }}</td>
+    <td data-label="Order"><span class="nowrap">{{ refund.order_id }}</span> <span class="muted">{{ refund.tenant }}</span></td>
+    <td data-label="Amount" class="nowrap">{{ money(refund.amount_bdt) }}</td>
+    <td data-label="State">{{ refund.state.replace("_", " ") }}</td>
+    <td data-label="Decided by">{{ refund.decided_by or "automatic" }}</td>
+    <td data-label="Provider reference" class="wrap muted">{{ refund.provider_refund_id or "" }}</td>
   </tr>
   {% endfor %}
-</table></div>
-{% else %}<p class="muted">Nothing yet.</p>{% endif %}
-</body>
-</html>
+  </tbody>
+</table>
+{% else %}<p class="empty">Nothing yet.</p>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}Audit{% endblock %}
+{% block heading %}Audit{% endblock %}
+{% block on_audit %}aria-current="page"{% endblock %}
+
+{% block content %}
+<div class="card pad">
+  <div class="actions">
+    <form method="get" action="/audit" class="actions">
+      <label for="tenant">Message</label>
+      <select id="tenant" name="tenant">
+        {% for brand in approver.brands %}<option {% if brand == tenant %}selected{% endif %}>{{ brand }}</option>{% endfor %}
+      </select>
+      <input name="event_id" value="{{ event_id }}" placeholder="event_id" autocapitalize="none" autocorrect="off">
+      <button type="submit">Show</button>
+    </form>
+    <span class="muted">or</span>
+    <form method="get" action="/audit" class="actions">
+      <label for="refund_id">Refund</label>
+      <input id="refund_id" name="refund_id" value="{{ refund_id }}" placeholder="number" inputmode="numeric" size="8">
+      <button type="submit">Show</button>
+    </form>
+  </div>
+</div>
+
+{% macro when(moment) %}{{ moment.astimezone(dhaka).strftime("%d %b %H:%M:%S") if moment else "" }}{% endmacro %}
+
+{% if asked and not trail %}<p class="message" role="status">Nothing found for your brands.</p>{% endif %}
+
+{% if trail %}
+  {% if trail.message %}
+  <h2>Message {{ trail.message.event_id }} <span class="count">{{ trail.message.tenant }}, {{ when(trail.message.received_at) }} Dhaka</span></h2>
+  <div class="card pad">
+    <div class="muted">The customer wrote</div>
+    <blockquote>{{ trail.message.text }}</blockquote>
+    {% if trail.message.response %}
+    <div class="muted">We replied</div>
+    <blockquote>{{ trail.message.response.reply }}</blockquote>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <h2>Who did what</h2>
+  <div class="card">
+  <table>
+    <thead><tr><th>When (Dhaka)</th><th>Who</th><th>What</th><th>Result</th><th>From which inputs</th><th>Policy</th></tr></thead>
+    <tbody>
+    {% for entry in trail.entries %}
+    <tr>
+      <td data-label="When" class="nowrap">{{ when(entry.at) }}</td>
+      <td data-label="Who"><strong>{{ entry.actor }}</strong></td>
+      <td data-label="What">{{ entry.action.replace("_", " ") }}{% if entry.refund_id %} <span class="muted">#{{ entry.refund_id }}</span>{% endif %}</td>
+      <td data-label="Result">{{ entry.outcome.replace("_", " ") }}</td>
+      <td data-label="From which inputs" class="wrap">{% for key, value in entry.inputs.items() if value is not none and value != "" %}<span class="muted">{{ key.replace("_", " ") }}:</span> {{ value }}<br>{% endfor %}</td>
+      <td data-label="Policy version">{{ entry.policy_version or "" }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  {% if trail.refunds %}
+  <h2>Refund now</h2>
+  <div class="card">
+  <table>
+    <thead><tr><th>#</th><th>Order</th><th>Amount</th><th>State</th><th>Decided by</th><th>Attempts</th><th>Provider reference</th></tr></thead>
+    <tbody>
+    {% for refund in trail.refunds %}
+    <tr>
+      <td data-label="Refund">#{{ refund.id }}</td>
+      <td data-label="Order">{{ refund.order_id }}</td>
+      <td data-label="Amount" class="nowrap">BDT {{ "{:,}".format(refund.amount_bdt) }}</td>
+      <td data-label="State">{{ refund.state.replace("_", " ") }}</td>
+      <td data-label="Decided by">{{ refund.decided_by or "no person yet" }}</td>
+      <td data-label="Attempts">{{ refund.attempts }}</td>
+      <td data-label="Provider reference" class="wrap muted">{{ refund.provider_refund_id or "" }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+
+  {% if trail.model_calls %}
+  <h2>Model requests</h2>
+  <div class="card">
+  <table>
+    <thead><tr><th>When</th><th>Model</th><th>Result</th><th>Tokens in / out</th><th>Cost, USD (list price)</th><th>Time</th></tr></thead>
+    <tbody>
+    {% for call in trail.model_calls %}
+    <tr>
+      <td data-label="When" class="nowrap">{{ when(call.at) }}</td>
+      <td data-label="Model">{{ call.model }}</td>
+      <td data-label="Result">{{ call.result }}</td>
+      <td data-label="Tokens in / out">{{ call.input_tokens }} / {{ call.output_tokens }}</td>
+      <td data-label="Cost, USD">{{ "%.6f" | format(call.cost_usd) }}</td>
+      <td data-label="Time" class="nowrap">{{ call.latency_ms }} ms</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+{% endif %}
+{% endblock %}

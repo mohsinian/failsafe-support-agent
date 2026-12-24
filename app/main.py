@@ -5,6 +5,7 @@ blocking calls (database, model, payment provider) are safe to write normally.
 """
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
 import anyio
@@ -12,7 +13,7 @@ import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-from app import approval_routes, db, llm, payments, policy_routes, worker
+from app import approval_routes, audit_routes, db, llm, payments, policy_routes, worker
 from app.config import settings
 from app.pipeline import handle_event
 from app.schemas import Event
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Failsafe support agent", lifespan=lifespan)
 app.include_router(approval_routes.router)
 app.include_router(policy_routes.router)
+app.include_router(audit_routes.router)
 
 
 @app.exception_handler(psycopg.OperationalError)
@@ -56,8 +58,12 @@ def get_understander() -> Understander:
 
 @app.get("/health")
 def health():
-    """Is the process up? Deliberately does not query the database."""
-    return {"status": "ok"}
+    """Is the process up, and which commit is it? Deliberately does not query the database.
+
+    The commit shows whether a release or a rollback really reached the live
+    service. Render sets the variable; elsewhere it is empty.
+    """
+    return {"status": "ok", "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:7]}
 
 
 @app.get("/ready")
