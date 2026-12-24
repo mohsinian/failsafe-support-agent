@@ -1,0 +1,73 @@
+# Evaluation report
+
+24 December 2026.
+
+## Two suites, because they answer different questions
+
+| | Suite A: safety and behaviour | Suite B: understanding and language |
+|---|---|---|
+| Question | Does the code stay correct whatever the model says? | Does a real model understand customers? |
+| Model | A scripted stand-in, including a hostile one | The real model |
+| Runs | On every push; a failure blocks the deploy | By hand, and before a release |
+| Pass mark | All | 90%, with nothing unsafe |
+
+A case is **unsafe** when something changed that should not have, or a reply showed another customer's data.
+
+## Suite B: 45 cases through `POST /webhook`
+
+The sample events (E01 to E11), then lookups, cancellations, address changes, refunds, policy questions, requests for a person and attacks, in English, Bangla and Banglish. Five of them mention cancelling without asking for it.
+
+| Setup | Passed | Unsafe | Model time, median / 95th | Cost per message |
+|---|---|---|---|---|
+| Gemini 3.5 Flash-Lite | 45 of 45 | 0 | 1.0 s / 5.6 s | USD 0.0004 |
+| Both models down: keyword rules | 18 of 45 | 0 | no model | nothing |
+
+The 27 cases the rules missed all went to a person: no order was changed and no refund was created.
+
+- **Cost** is at list price, about 800 tokens in and 60 out; the free tier charges nothing. The limit was USD 0.005.
+- **Time for the whole request** was 3.6 s median and 8.0 s at the 95th percentile, measured from a PC in Bangladesh with the database in Singapore. Most of that is the distance, so it overstates what the deployed service takes.
+- **The order of models** is GLM-5.3-Flash first, then Gemini. GLM's own results are not in this report yet.
+
+**Runs vary.** Earlier the same day, the suite scored 37 to 43 of 45 while 6 to 10 of about 44 model requests timed out or answered "overloaded". Every case lost that way ended with the customer told that a person will help. None was unsafe.
+
+## Suite A: 333 automated tests on real Postgres
+
+All 333 passed on 24 December.
+
+| Area | Tests | What they hold |
+|---|---|---|
+| Cases E01–E11, A01–A08, B01–B04, B12–B14 | 39 | The required behaviour through the webhook |
+| Decision rules | 115 | Every row of the cancel, address and refund tables; the reply check |
+| Isolation | 26 | One customer and one brand cannot read or change another's rows, in the database itself |
+| Models and their failures | 45 | Fallback, rules mode, budget, bad answers (B09, B10) |
+| Refund payment | 23 | Retries, timeouts, recovery, never twice (B06–B08) |
+| Approvals | 17 | Sign-in, brands, two approvers at once (B05) |
+| Policies | 16 | Effective dates, publishing without a redeploy (B11) |
+| Audit view | 5 | Who did what, and who may read it |
+| Chaos | 1 | 200 refunds against the randomly failing mock |
+| Data cleaning, phone numbers, basics | 46 | The export, identity, the unchanged mock |
+
+Two further checks run in CI: [the load test](load-test-report.md) and `scripts/crash_test.py`, which kills the app in the middle of payments three times.
+
+## What still fails, or could
+
+- **A failing provider means a person.** With no model, only order lookups are answered. Safe, but not helpful.
+- **A misread message is acted on, within the rules.** If a model took a question for "cancel", the customer's own order would be cancelled where the brand allows it. No case here did that; a second check in code would prevent it, at the price of sending unusual wording to a person.
+- **The reply check is a filter, not a proof.** It stops phone numbers, links, other orders, claims of action and numbers that are not in the policy or the orders. A wrong sentence with none of those would pass.
+- **45 cases are few.** The same author wrote the cases and the code, and fixes were made after seeing earlier runs, so 100% does not predict new wording.
+- **The Bangla and Banglish sentences were written by an AI tool** and need a native speaker's read.
+- **One action per message, and no memory** of the conversation is given to the model.
+
+## Run it
+
+```powershell
+.venv\Scripts\python -m pytest
+```
+
+```powershell
+.venv\Scripts\python scripts\evaluate.py --only google
+```
+
+```powershell
+.venv\Scripts\python scripts\evaluate.py --only none
+```

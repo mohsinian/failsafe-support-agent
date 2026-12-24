@@ -48,6 +48,12 @@ The database tests need Postgres. With `TEST_DATABASE_URL` or `DATABASE_URL` set
 .venv\Scripts\python scripts\crash_test.py
 ```
 
+The load test sends 200 messages, 50 at once with duplicates, then has two approvers decide every refund together, and checks that nothing happened twice ([results](docs/load-test-report.md)):
+
+```powershell
+.venv\Scripts\python scripts\load_test.py
+```
+
 With Docker instead, `docker compose up --build` starts the app, the mock and Postgres, with an approver `reviewer` / `local-demo-token-change-me`.
 
 ## Send a message
@@ -76,7 +82,7 @@ To check the real models against the cases they should understand (it calls them
 .venv\Scripts\python scripts\evaluate.py
 ```
 
-Add `--only zai` or `--only google` to try one model alone.
+Add `--only zai` or `--only google` to try one model alone, or `--only none` to see what happens with both down. The results are in the [evaluation report](docs/evaluation-report.md). In CircleCI the same run is started by hand: Trigger Pipeline with `evaluate_models` set to `true`, with `GEMINI_API_KEY` in the project's settings.
 
 ## Approve a refund
 
@@ -94,6 +100,18 @@ curl.exe -u reviewer:local-demo-token-change-me -H "Content-Type: application/js
 
 **How a refund is paid.** A worker marks the row `sending`, then asks the provider what it has for that order. Only if the answer is "nothing" does it send the money, with one idempotency key per order. A refusal or a missing answer is retried after 1, 2, 4 … 60 seconds, eight times, and then a person is asked. Because the row is saved before the provider is called, a restarted app carries on where it stopped.
 
+## See who did what
+
+Open `/audit` with the same sign-in, or follow a refund's number on the approvals page. For one message or one refund it shows the text and reply, each step with who took it (the agent, an approver by name, a worker), the facts the step was based on, the policy version and the time, and every model request with its cost. The same as JSON:
+
+```powershell
+curl.exe -u reviewer:local-demo-token-change-me "http://localhost:8000/api/audit?tenant=aurora&event_id=e01"
+```
+
+```powershell
+curl.exe -u reviewer:local-demo-token-change-me http://localhost:8000/api/refunds/1/audit
+```
+
 ## Publish a policy
 
 An approver marked `admin` can add a version with a start date. No deploy is needed. `rules` is what the code obeys and `text` is what the model reads; a rule left out means a person is asked.
@@ -106,7 +124,7 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 |---|---|
 | `app/` | The service (FastAPI) |
 | `tests/` | Automated tests |
-| `scripts/` | The kill-and-restart test and the real-model evaluation |
+| `scripts/` | The kill-and-restart test, the load test and the real-model evaluation |
 | `docs/` | Reports and written documents |
 | `assignment/fde-data-pack/` | The client's data, byte-for-byte as received. All names and numbers are invented. |
 | `Dockerfile`, `docker-compose.yml` | One image; app, mock and database |
@@ -122,7 +140,9 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 
 **Database roles.** `DATABASE_URL` belongs to the database owner. Before the app starts, `app/setup_db.py` uses it to apply the migrations, load the data and set the passwords of two restricted roles (derived from the owner's, so there is nothing extra to configure). The app logs in as `agent_customer`, which row-level security limits to one customer of one brand at a time. The owner's string is still in the app's environment; in production, setup would run as a separate step.
 
-**Rollback.** In CircleCI, choose Trigger Pipeline, pick the branch `main`, put the full 40-character SHA of the last good commit in `rollback_sha`, and run it. Render serves that commit about a minute later. Then revert the bad commit, or the next push deploys it again.
+**The release gate.** `deploy` runs only when the tests, the crash test, the load test and the container stack all pass. `/health` shows the commit that is live.
+
+**Rollback.** In CircleCI, choose Trigger Pipeline, pick the branch `main`, put the full 40-character SHA of the last good commit in `rollback_sha`, and run it. Render serves that commit about a minute later, and `/health` shows it. Then revert the bad commit, or the next push deploys it again. A rollback does not undo database migrations. The recent ones only add, so the commit before still runs; rolling back across several releases has not been tried.
 
 **Free tier limits.**
 - Services sleep after 15 minutes without traffic. Point an uptime pinger at `/health` and at the mock's `/refunds`.
