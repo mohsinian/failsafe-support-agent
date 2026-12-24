@@ -62,9 +62,9 @@ curl.exe -H "Content-Type: application/json" -d '@message.json' http://localhost
 
 ## The models
 
-Set `GEMINI_API_KEY` (for Gemini 3.5 Flash-Lite, asked first) and `ZAI_API_KEY` (a Z.ai Standard API key, asked if Gemini fails) in `.env`. Either alone works, and with neither the app still runs.
+Set `ZAI_API_KEY` (a Z.ai Standard API key, for GLM-5.3-Flash, asked first) and `GEMINI_API_KEY` (for Gemini 3.5 Flash-Lite, asked if GLM fails) in `.env`. Either alone works, and with neither the app still runs.
 
-The second model is GLM-4.7-Flash, which is free but often too busy to answer, so it is a weak backup. With a paid Z.ai balance, set `ZAI_MODEL=glm-5.3-flash`.
+GLM-5.3-Flash needs a paid Z.ai balance. Without one, every message falls through to Gemini. `ZAI_MODEL=glm-4.7-flash` is free, but often too busy to answer.
 
 **What a model does.** It gets the message, today's date, this customer's orders (no phone number) and the brand's policy, and answers with a small JSON form: what is wanted, in which language, which order. It cannot do anything. The code decides from the database and the brand's rules, and picks the order to change from what the customer wrote. The only model-written text a customer sees is an answer to a policy question, and it is sent only if every number in it can be traced to the policy or their orders.
 

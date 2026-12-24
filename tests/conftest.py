@@ -137,7 +137,7 @@ def model_server(monkeypatch):
     for name, value in {
         "gemini_api_key": "test-key", "gemini_model": "gemini-3.5-flash-lite",
         "gemini_url": fake.url, "gemini_timeout_seconds": 0.5,
-        "zai_api_key": "test-key", "zai_model": "glm-4.7-flash",
+        "zai_api_key": "test-key", "zai_model": "glm-5.3-flash",
         "zai_url": fake.url, "zai_timeout_seconds": 0.5,
         "llm_daily_budget_usd": 1.0,
     }.items():

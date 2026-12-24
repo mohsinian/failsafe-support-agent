@@ -1,6 +1,6 @@
 """The language models that read a message, tried one after the other.
 
-Gemini first, then GLM. A model's only job is to say what the customer wants, and
+GLM first, then Gemini. A model's only job is to say what the customer wants, and
 its answer is checked. Too slow, an error, cut short, blocked or not the shape we
 asked for: the next model is tried. If none answers, a model that said it was
 overloaded is tried once more, as that comes back quickly. After that, or once
@@ -72,7 +72,7 @@ class Provider:
 
 
 class Zai(Provider):
-    """GLM, on Z.ai's general API. Never its coding endpoint, which is for coding tools only."""
+    """GLM. The default address is Z.ai's general API: its coding one is meant for coding tools."""
 
     name = "zai"
 
@@ -144,12 +144,12 @@ class Gemini(Provider):
 def configured() -> list[Zai | Gemini]:
     """The models that have a key, in the order they are tried."""
     models = []
-    if settings.gemini_api_key:
-        models.append(Gemini(settings.gemini_api_key, settings.gemini_model,
-                             settings.gemini_url, settings.gemini_timeout_seconds))
     if settings.zai_api_key:
         models.append(Zai(settings.zai_api_key, settings.zai_model,
                           settings.zai_url, settings.zai_timeout_seconds))
+    if settings.gemini_api_key:
+        models.append(Gemini(settings.gemini_api_key, settings.gemini_model,
+                             settings.gemini_url, settings.gemini_timeout_seconds))
     return models
 
 
