@@ -190,29 +190,43 @@ def ask(model: Zai | Gemini, system: str, user: str) -> tuple[Understanding | No
     understanding = None
     try:
         url, headers, body = model.request(system, user)
-        response = httpx2.post(url, headers=headers, json=body, timeout=model.timeout)
-        if response.status_code != 200:
-            result = f"http {response.status_code}{_error_code(response)}"
-        else:
-            data = response.json()
-            input_tokens, cached, output_tokens = model.tokens(data)
-            understanding = read_understanding(model.text(data))
-            result = "ok"
-    except httpx2.TimeoutException:
-        result = "timeout"
-    except httpx2.HTTPError as error:
-        result = f"no answer ({type(error).__name__})"
+        data = post(url, model.timeout, headers=headers, json=body)
+        input_tokens, cached, output_tokens = model.tokens(data)
+        understanding = read_understanding(model.text(data))
+        result = "ok"
     except ModelFailed as error:
         result = str(error)
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-        result = "the answer was not what we asked for"
+    except BAD_ANSWER:
+        result = NOT_WHAT_WE_ASKED
 
-    input_price, cached_price, output_price = PRICES.get(model.model, UNLISTED_PRICE)
-    cost = (input_tokens - cached) * input_price + cached * cached_price + output_tokens * output_price
+    cost = token_cost(model.model, input_tokens, cached, output_tokens)
     latency_ms = round((time.monotonic() - started) * 1000)
-    call = ModelCall(model.name, model.model, input_tokens, output_tokens, cost / 1_000_000,
-                     latency_ms, result)
+    call = ModelCall(model.name, model.model, input_tokens, output_tokens, cost, latency_ms, result)
     return understanding, call
+
+
+# What reading a provider's answer can raise when it is not the shape expected.
+BAD_ANSWER = (ValueError, KeyError, IndexError, TypeError, AttributeError)
+NOT_WHAT_WE_ASKED = "the answer was not what we asked for"
+
+
+def post(url: str, timeout: float, **request) -> dict:
+    """The provider's JSON. Raises ModelFailed with a reason that quotes nobody."""
+    try:
+        response = httpx2.post(url, timeout=timeout, **request)
+    except httpx2.TimeoutException:
+        raise ModelFailed("timeout") from None
+    except httpx2.HTTPError as error:
+        raise ModelFailed(f"no answer ({type(error).__name__})") from None
+    if response.status_code != 200:
+        raise ModelFailed(f"http {response.status_code}{_error_code(response)}")
+    return response.json()
+
+
+def token_cost(model: str, input_tokens: int, cached: int, output_tokens: int) -> Decimal:
+    input_price, cached_price, output_price = PRICES.get(model, UNLISTED_PRICE)
+    cost = (input_tokens - cached) * input_price + cached * cached_price + output_tokens * output_price
+    return cost / 1_000_000
 
 
 def _error_code(response: httpx2.Response) -> str:
@@ -222,6 +236,12 @@ def _error_code(response: httpx2.Response) -> str:
         return f" ({error.get('status') or error['code']})"
     except (ValueError, KeyError, TypeError, AttributeError):
         return ""
+
+
+def budget_spent() -> bool:
+    """A safety net against runaway cost, not an exact limit: messages that are in
+    flight together can each pass this check."""
+    return spent_today() >= Decimal(str(settings.llm_daily_budget_usd))
 
 
 def spent_today() -> Decimal:
@@ -243,9 +263,7 @@ class ModelChain:
         self.calls: list[ModelCall] = []  # every request made, answered or not
 
     def understand(self, message: str, orders: list, policy_text: str) -> Understanding:
-        # A safety net against runaway cost, not an exact limit: messages that
-        # are in flight together can each pass this check.
-        if spent_today() >= Decimal(str(settings.llm_daily_budget_usd)):
+        if budget_spent():
             raise ModelFailed("the daily model budget is used up")
         user = user_prompt(message, orders, policy_text, today_in_dhaka())
         overloaded = []
