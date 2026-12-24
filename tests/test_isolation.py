@@ -7,12 +7,14 @@ from psycopg import errors
 from psycopg_pool import ConnectionPool
 
 from app import db
+from app.config import settings
 from app.db import CUSTOMER_ROLE, OPS_ROLE, role_url
 from app.main import app
 from app.orders_cleaner import clean_file
 from app.policy_seeds import SEEDS
 from app.scope import CustomerScope, customer_session
 from app.setup_db import setup_database
+from tests.conftest import reset_data
 
 ORDERS = clean_file().orders
 
@@ -23,6 +25,12 @@ AURORA = CustomerScope("aurora", SHARED)
 
 def orders_of(scope: CustomerScope) -> set[tuple[str, str]]:
     return {(o.tenant, o.order_id) for o in ORDERS if (o.tenant, o.phone) == (scope.tenant, scope.phone)}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def loaded_data_only(owner_url):
+    """These tests compare whole tables; other files add made-up orders."""
+    reset_data(owner_url)
 
 
 @pytest.mark.parametrize("tenant", ["aurora", "greenleaf"])
@@ -192,5 +200,7 @@ def test_the_loaded_orders_are_the_cleaned_ones(owner_url):
     assert set(rows) == {(o.tenant, o.order_id, o.phone, o.total_bdt, o.status) for o in ORDERS}
 
 
-def test_ready_answers_once_the_app_role_can_reach_the_tables(app_pool):
-    assert TestClient(app).get("/ready").json() == {"database": "ok"}
+def test_ready_answers_once_the_app_role_can_reach_the_tables(app_pool, monkeypatch):
+    # A payment provider that is down does not make the service unready.
+    monkeypatch.setattr(settings, "payments_url", "http://127.0.0.1:9")
+    assert TestClient(app).get("/ready").json() == {"database": "ok", "payments": "unreachable"}

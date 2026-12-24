@@ -18,6 +18,7 @@ from app.config import settings
 from app.main import app, get_understander
 from app.setup_db import load_orders, setup_database
 from app.understanding import Understanding
+from tests.providers import ScriptedProvider
 
 
 @pytest.fixture(scope="session")
@@ -75,9 +76,49 @@ def model(app_pool, owner_url):
 
 @pytest.fixture(scope="module")
 def app_pool(owner_url):
-    """The app's own pool, pointed at the test database."""
+    """The app's own pools, pointed at the test database."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(settings, "database_url", owner_url)
         db.open_pool()
         yield db.customer_pool
         db.close_pool()
+
+
+def add_refunds(owner_url: str, count: int, state: str = "approved", tenant: str = "bytekart") -> list[int]:
+    """Made-up orders, each with a refund in `state`. Returns the refund numbers."""
+    with psycopg.connect(owner_url) as conn:
+        # One statement, so that 200 refunds do not mean 400 trips to the database.
+        rows = conn.execute(
+            """
+            WITH new_orders AS (
+                INSERT INTO orders (tenant, order_id, phone, item, qty, total_bdt, status, payment)
+                SELECT %s, %s || n, '+8801700000000', 'test item', 1, 100 + n, 'delivered', 'bKash'
+                FROM generate_series(0, %s - 1) AS n
+                RETURNING tenant, order_id, total_bdt
+            )
+            INSERT INTO refunds (tenant, order_id, amount_bdt, state, reason, idempotency_key, event_id)
+            SELECT tenant, order_id, total_bdt, %s, 'test', 'refund:' || tenant || ':' || order_id, 'test'
+            FROM new_orders
+            RETURNING id
+            """,
+            (tenant, f"TEST-{uuid.uuid4().hex[:8]}-", count, state),
+        ).fetchall()
+    return sorted(refund_id for (refund_id,) in rows)
+
+
+@pytest.fixture
+def clean(app_pool, owner_url):
+    """Fresh data, for tests that work on refunds directly."""
+    reset_data(owner_url)
+    return owner_url
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    """A scripted payment provider, with payments pointed at it and no waiting."""
+    fake = ScriptedProvider()
+    monkeypatch.setattr(settings, "payments_url", fake.url)
+    monkeypatch.setattr(settings, "payment_timeout_seconds", 0.5)
+    monkeypatch.setattr(settings, "refund_retry_base_seconds", 0)
+    yield fake
+    fake.close()
