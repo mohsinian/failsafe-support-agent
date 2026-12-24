@@ -77,7 +77,7 @@ class ScriptedModel:
 def reset_data(owner_url: str) -> None:
     """Forget every message and reload the orders, so a case starts clean."""
     with psycopg.connect(owner_url) as conn:
-        conn.execute("TRUNCATE events, conversations, refunds, handovers, audit_log, llm_calls, orders")
+        conn.execute("TRUNCATE events, conversations, refunds, handovers, photos, audit_log, llm_calls, orders")
         load_orders(conn)
 
 

@@ -185,7 +185,7 @@ SINGLE = [
 
 
 def reset(conn: psycopg.Connection) -> None:
-    conn.execute("TRUNCATE events, conversations, refunds, handovers, audit_log, llm_calls, orders")
+    conn.execute("TRUNCATE events, conversations, refunds, handovers, photos, audit_log, llm_calls, orders")
     load_orders(conn)
 
 

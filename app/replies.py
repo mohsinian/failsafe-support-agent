@@ -102,6 +102,31 @@ SENTENCES = {
         "ক্ষতিগ্রস্ত অংশের একটি ছবি পাঠান।",
         "Damage er ekta photo pathan.",
     ),
+    "photo_got": (
+        "We got your photo for order {order_id}.",
+        "অর্ডার {order_id}-এর ছবিটি আমরা পেয়েছি।",
+        "Order {order_id} er chobi ta amra peyechi.",
+    ),
+    "photo_person_looks": (
+        "A person will look at it before deciding about your refund.",
+        "রিফান্ডের সিদ্ধান্তের আগে আমাদের একজন কর্মী ছবিটি দেখবেন।",
+        "Refund er shiddhanto neyar age amader ekjon chobi ta dekhben.",
+    ),
+    "photo_which_order": (
+        "Please send the photo again with the order number. Your orders: {listed}.",
+        "অর্ডার নম্বরসহ ছবিটি আবার পাঠান। আপনার অর্ডার: {listed}।",
+        "Order number soho chobi ta abar pathan. Apnar order: {listed}.",
+    ),
+    "photo_unreadable": (
+        "We could not open your photo. Please send it again. Our team has been told.",
+        "আপনার ছবিটি আমরা খুলতে পারিনি। অনুগ্রহ করে আবার পাঠান। আমাদের টিমকে জানানো হয়েছে।",
+        "Apnar chobi ta amra khulte parini. Doya kore abar pathan. Amader team ke janano hoyeche.",
+    ),
+    "photo_limit": (
+        "We already have enough photos for order {order_id}.",
+        "অর্ডার {order_id}-এর যথেষ্ট ছবি আমরা আগেই পেয়েছি।",
+        "Order {order_id} er jothesto chobi amra agei peyechi.",
+    ),
     "refund_exists": (
         "There is already a refund request for order {order_id}: {refund}.",
         "অর্ডার {order_id}-এর একটি রিফান্ডের অনুরোধ আগেই আছে: {refund}।",

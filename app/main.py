@@ -13,7 +13,7 @@ import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-from app import approval_routes, audit_routes, db, llm, payments, policy_routes, voice, worker
+from app import approval_routes, audit_routes, db, llm, payments, photos, policy_routes, voice, worker
 from app.config import settings
 from app.pipeline import handle_event
 from app.schemas import Event
@@ -61,6 +61,11 @@ def get_transcriber() -> voice.Transcription:
     return voice.Transcription(voice.configured())
 
 
+def get_photo_check() -> photos.PhotoCheck:
+    """For photos of damaged items: the reading models, made anew per message."""
+    return photos.PhotoCheck(photos.configured())
+
+
 @app.get("/health")
 def health():
     """Is the process up, and which commit is it? Deliberately does not query the database.
@@ -95,8 +100,9 @@ def webhook(
     event: Event,
     understander: Understander = Depends(get_understander),
     transcriber: voice.Transcription = Depends(get_transcriber),
+    photo_check: photos.PhotoCheck = Depends(get_photo_check),
 ):
     if db.customer_pool is None:
         raise HTTPException(503, detail="No database is configured. Nothing was done.")
-    status, body = handle_event(event, understander, transcriber)
+    status, body = handle_event(event, understander, transcriber, photo_check)
     return JSONResponse(body, status_code=status)

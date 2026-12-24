@@ -14,7 +14,8 @@ import logging
 import time
 
 from app import replies
-from app.decisions import Decision, decide, handover
+from app.decisions import Decision, decide, handover, order_for_photo, with_photo
+from app.photos import PhotoCheck, Received
 from app.policies import Policy, PolicyRules, today_in_dhaka
 from app.reply_check import problem_with
 from app.schemas import Event
@@ -23,19 +24,21 @@ from app.understanding import CHANGING_INTENTS, KeywordRules, Understander, Unde
 from app.voice import Spoken, Transcription
 
 LEASE_SECONDS = 30  # after this, a delivery may take over an unfinished event
-VOICE_LEASE_SECONDS = 60  # longer, as listening comes before reading
+MEDIA_LEASE_SECONDS = 60  # longer: a recording or a photo takes extra requests
 WAIT_SECONDS = 10  # how long a duplicate waits for the first delivery to finish
 
 log = logging.getLogger(__name__)
 
 
-def handle_event(event: Event, understander: Understander, transcriber: Transcription) -> tuple[int, dict]:
+def handle_event(
+    event: Event, understander: Understander, transcriber: Transcription, photo_check: PhotoCheck
+) -> tuple[int, dict]:
     """Return the HTTP status and body."""
     scope = CustomerScope.from_envelope(event.tenant, event.sender)
     if scope is None:
         return 422, {"detail": "`from` is not a Bangladeshi mobile number"}
 
-    lease = VOICE_LEASE_SECONDS if event.audio else LEASE_SECONDS
+    lease = MEDIA_LEASE_SECONDS if event.audio or event.image else LEASE_SECONDS
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
         with customer_session(scope) as session:
@@ -56,7 +59,7 @@ def handle_event(event: Event, understander: Understander, transcriber: Transcri
         time.sleep(0.2)
 
     try:
-        return 200, _process(scope, event, understander, transcriber)
+        return 200, _process(scope, event, understander, transcriber, photo_check)
     except Exception:
         # Let a redelivery retry at once instead of waiting for the lease.
         with contextlib.suppress(Exception), customer_session(scope) as session:
@@ -65,11 +68,16 @@ def handle_event(event: Event, understander: Understander, transcriber: Transcri
 
 
 def _process(
-    scope: CustomerScope, event: Event, understander: Understander, transcriber: Transcription
+    scope: CustomerScope, event: Event, understander: Understander, transcriber: Transcription,
+    photo_check: PhotoCheck,
 ) -> dict:
     with customer_session(scope) as session:
         orders = session.orders()
         policy = session.policy(today_in_dhaka())
+        refunds, photo_counts, last_language = {}, {}, None  # only a photo needs these
+        if event.image:
+            refunds, photo_counts = session.refunds(), session.photo_counts()
+            last_language = session.last_language()
 
     # Outside any transaction: a slow model must not hold locks or connections.
     spoken = transcriber.listen(event.audio) if event.audio else None
@@ -79,12 +87,29 @@ def _process(
         if spoken and understanding.language == "banglish":
             # Banglish is a way of typing. Someone who spoke Bangla is answered in Bangla.
             understanding = understanding.model_copy(update={"language": "bn"})
-    else:
+    elif spoken:
         # A voice message nobody could write down. There is nothing to read.
         understanding, source = Understanding(intent="handover", language="bn"), "nobody"
+    else:
+        # A photo with no words.
+        understanding = Understanding(intent="unclear", language=last_language or "bn")
+        source = "nobody"
+
+    photo = None
+    if event.image:
+        # The order the words are about, or else the one the photo is most likely for.
+        rules = policy.rules if policy else PolicyRules()
+        asked = decide(understanding, message, orders, rules, refunds) if message else None
+        number = (asked and asked.order_id) or order_for_photo(message, orders, refunds)
+        order = next((o for o in orders if o.order_id == number), None)
+        photo = photo_check.receive(event.image, order, photo_counts.get(number, 0))
+    # We do not know the language of a recording nobody could hear, or of a first
+    # message that is only a photo: the reply is then in Bangla and in English.
+    also_english = not message and (spoken is not None or last_language is None)
 
     # Recorded on their own, so the cost is kept even if what follows fails.
-    calls = [*(transcriber.calls if spoken else []), *(getattr(understander, "calls", None) or [])]
+    calls = [*(transcriber.calls if spoken else []), *(getattr(understander, "calls", None) or []),
+             *(photo_check.calls if photo else [])]
     if calls:
         with customer_session(scope) as session:
             session.add_model_calls(event.event_id, calls)
@@ -94,7 +119,7 @@ def _process(
         if state == "done":
             # Another delivery finished it while this one was thinking.
             return {**response, "duplicate": True}
-        return _act(session, event, message, spoken, understanding, source, policy)
+        return _act(session, event, message, spoken, understanding, source, policy, photo, also_english)
 
 
 def _understand(
@@ -112,6 +137,7 @@ def _understand(
 def _act(
     session: CustomerSession, event: Event, message: str, spoken: Spoken | None,
     understanding: Understanding, source: str, policy: Policy | None,
+    photo: Received | None, also_english: bool,
 ) -> dict:
     """Decide, change the data and store the reply, all in the caller's transaction."""
     rules = policy.rules if policy else PolicyRules()
@@ -119,7 +145,7 @@ def _act(
     last_seq = session.lock_conversation()
     orders = session.orders()  # read again: nothing else can change them now
 
-    if not message:
+    if spoken and not message:
         decision = handover("a voice message could not be written down", "voice_unheard")
     elif understanding.intent in CHANGING_INTENTS and event.seq <= last_seq:
         decision = Decision("superseded", understanding.intent, "superseded")
@@ -138,7 +164,17 @@ def _act(
         else:
             answer = understanding.policy_answer
 
+    if photo:
+        decision = with_photo(
+            decision, understanding.intent, photo.order_id, photo.problem, orders, session.refunds()
+        )
+
     refund_id = _apply(session, decision, event.event_id, version)
+    if photo and photo.jpeg:
+        session.add_photo(
+            photo.order_id, event.event_id, photo.jpeg, photo.sha256,
+            photo.verdict.model_dump() if photo.verdict else None, photo.checked_by,
+        )
 
     order, refund_state = None, None
     if decision.order_id:
@@ -146,8 +182,7 @@ def _act(
         refund_state = session.refunds().get(decision.order_id)
 
     reply = replies.render(decision, understanding.language, order, refund_state, answer)
-    if decision.outcome == "voice_unheard":
-        # We could not hear which language they spoke, so say it in English too.
+    if also_english:
         reply = f"{reply} {replies.render(decision, 'en', order, refund_state)}"
     elif spoken:
         # Shown back, so that a word heard wrong does not go unnoticed.
@@ -174,6 +209,8 @@ def _act(
     if spoken:
         # The audit log cannot be changed afterwards: what was heard is kept here.
         inputs |= {"heard": spoken.words, "heard_by": spoken.heard_by, "recording": spoken.recording}
+    if photo:
+        inputs |= {"photo": photo.record, "photo_order": photo.order_id, "photo_check": photo.summary()}
     session.audit(event.event_id, decision.action, decision.status, inputs, version, refund_id)
     session.finish_event(event.event_id, response)
     session.record_seq(event.seq)
@@ -192,7 +229,8 @@ def _apply(
         session.set_address(decision.order_id, decision.new_address)
     if refund := decision.refund:
         refund_id = session.add_refund(
-            decision.order_id, refund.amount_bdt, refund.state, refund.reason, version, event_id
+            decision.order_id, refund.amount_bdt, refund.state, refund.reason, version, event_id,
+            refund.needs_photo,
         )
     if decision.handover_reason:
         session.add_handover(event_id, decision.handover_reason)

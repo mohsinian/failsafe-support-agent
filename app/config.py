@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     elevenlabs_model: str = "scribe_v3"
     elevenlabs_url: str = "https://api.elevenlabs.io/v1"
     transcribe_timeout_seconds: float = 12  # each; listening takes longer than reading
+    # A photo of a damaged item is looked at by the reading models above.
+    photo_timeout_seconds: float = 12  # each; looking takes longer than reading
 
     refund_workers: int = 4  # threads that pay approved refunds; 0 turns them off
     refund_poll_seconds: float = 2  # how often an idle worker looks for work

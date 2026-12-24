@@ -15,16 +15,17 @@ AudioType = Literal[
 ]
 # About 1 MB of recording: a minute from a phone's recorder, several of a chat voice note.
 MAX_AUDIO_BASE64 = 1_333_336
+ImageType = Literal["image/jpeg", "image/png", "image/webp"]
+MAX_PHOTO_BASE64 = 4_000_000  # about 3 MB of picture
 
 
-class Audio(BaseModel):
-    """A voice message, inside the request.
+class Attachment(BaseModel):
+    """A file inside the request.
 
     Never a link: the server would then fetch whatever address a stranger chose.
     """
 
-    mime_type: AudioType
-    data: str = Field(min_length=4, max_length=MAX_AUDIO_BASE64)  # base64
+    data: str  # base64
 
     @field_validator("data")
     @classmethod
@@ -39,6 +40,20 @@ class Audio(BaseModel):
         return base64.b64decode(self.data)
 
 
+class Audio(Attachment):
+    """A voice message."""
+
+    mime_type: AudioType
+    data: str = Field(min_length=4, max_length=MAX_AUDIO_BASE64)
+
+
+class Photo(Attachment):
+    """A photo of an item, for a refund."""
+
+    mime_type: ImageType
+    data: str = Field(min_length=4, max_length=MAX_PHOTO_BASE64)
+
+
 class Event(BaseModel):
     """One incoming customer message (one line of events.jsonl).
 
@@ -51,13 +66,16 @@ class Event(BaseModel):
     sender: str = Field(alias="from", min_length=1, max_length=20)
     seq: int = Field(ge=1)
     sent_at: datetime
-    # A message is typed or spoken. Both are capped so that one huge message
-    # cannot blow the model cost budget.
+    # A message is typed, spoken or a photo, and a photo may have a caption in
+    # `text`. All are capped so that one huge message cannot blow the cost budget.
     text: str = Field(default="", max_length=4000)
     audio: Audio | None = None
+    image: Photo | None = None
 
     @model_validator(mode="after")
-    def typed_or_spoken(self) -> "Event":
-        if bool(self.text) == bool(self.audio):
-            raise ValueError("send either text or audio")
+    def one_kind(self) -> "Event":
+        if self.audio and (self.text or self.image):
+            raise ValueError("send audio on its own")
+        if not (self.text or self.audio or self.image):
+            raise ValueError("send text, audio or an image")
         return self

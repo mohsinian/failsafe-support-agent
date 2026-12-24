@@ -60,7 +60,8 @@ class ScriptedModels:
     Each request takes the next word from that model's script (and "ok" when it
     is empty): ok, 429, 500, 503, hang (answers after `delay` seconds), junk (not
     JSON), shape (JSON we did not ask for), cut (stopped early) or blocked.
-    Gemini's script covers its listening requests too.
+    Gemini's script covers its listening requests too. A request with a picture
+    is answered with `seen`.
     """
 
     def __init__(self):
@@ -69,6 +70,7 @@ class ScriptedModels:
         self.elevenlabs: list[str] = []
         self.answer: dict = {"intent": "order_lookup", "language": "en"}
         self.heard = "where is ORD-1005?"  # what either transcriber writes down
+        self.seen = {"shows_item": "yes", "damage": "visible", "seen": "A torn saree."}
         self.requests: list[tuple[str, dict, dict]] = []  # (model, headers, body)
         self.delay = 1.0
         self.latency = 0.0  # every answer takes this long, as a real model's would
@@ -99,11 +101,16 @@ class ScriptedModels:
                 if name == "elevenlabs":
                     heard = "" if step == "silent" else models.heard
                     return self.reply(200, {"text": heard, "language_code": "ben", "audio_duration_secs": 36.0})
-                if name == "gemini" and "inlineData" in body["contents"][0]["parts"][0]:
+                inline = body["contents"][0]["parts"][0].get("inlineData") if name == "gemini" else None
+                if inline and inline["mimeType"].startswith("audio/"):
                     heard = "" if step == "silent" else models.heard
                     text = "noise" if step == "junk" else json.dumps({"transcript": heard}, ensure_ascii=False)
                     return self.reply(200, models.gemini_body(text, step))
-                answer = models.answer
+                if name == "glm":  # a picture comes as a list of blocks
+                    picture = isinstance(body["messages"][1]["content"], list)
+                else:
+                    picture = "inlineData" in body["contents"][0]["parts"][0]
+                answer = models.seen if picture else models.answer
                 if callable(answer):  # decide from the customer's message
                     request = body["messages"][1]["content"] if name == "glm" else body["contents"][0]["parts"][0]["text"]
                     answer = answer(json.loads(request)["message"])

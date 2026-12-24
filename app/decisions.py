@@ -32,6 +32,7 @@ class NewRefund:
     amount_bdt: int
     state: str  # "pending_approval" or "approved"
     reason: str  # shown to the approver
+    needs_photo: bool = False  # the policy asks for one before this is approved
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,62 @@ def pick_order(
     if suggested and not changing:
         return own[suggested]
     return ask
+
+
+def order_for_photo(caption: str, orders: list[StoredOrder], refunds: dict[str, str]) -> str | None:
+    """Which order a photo is evidence for, when the words with it do not settle it.
+
+    The number written, else the only refund waiting for a decision, else the only order.
+    """
+    own = [order.order_id for order in orders]
+    if written := order_numbers_in(caption):
+        return written[0] if len(written) == 1 and written[0] in own else None
+    waiting = [number for number in own if refunds.get(number) == "pending_approval"]
+    if len(waiting) == 1:
+        return waiting[0]
+    return own[0] if len(own) == 1 else None
+
+
+def with_photo(
+    decision: Decision, intent: str, order_id: str | None, problem: str | None,
+    orders: list[StoredOrder], refunds: dict[str, str],
+) -> Decision:
+    """The reply to a message that has a photo.
+
+    `decision` is what the words asked for, `order_id` the order the photo is for,
+    and `problem` why the photo is not kept (see app/photos.py).
+    """
+    own = tuple(order.order_id for order in orders)
+    # No words, or words that only go with the photo ("it is torn, look").
+    only_a_photo = decision.outcome == "unclear" or (
+        decision.outcome == "which_order" and intent == "refund_request"
+    )
+    if only_a_photo:
+        if problem == "photo_unreadable":
+            return handover("a photo could not be opened", "photo_unreadable", order_id)
+        if not orders:
+            return Decision("no_orders")
+        if order_id is None:
+            return Decision("photo_which_order", listed=own)
+        if problem:
+            return Decision(problem, order_id=order_id)
+        if refunds.get(order_id) == "pending_approval":
+            return Decision("photo_got", "refund_request", "pending_approval", order_id,
+                            also=("photo_person_looks",))
+        return Decision("photo_got", "handover", "queued", order_id, also=("handover",),
+                        handover_reason="a photo arrived with no refund waiting for it")
+
+    # The request is answered as usual, with a sentence about the photo.
+    if decision.outcome in ("not_found", "no_orders"):
+        return decision
+    also = tuple(sentence for sentence in decision.also if sentence != "send_photo")
+    if problem is None and order_id is None:
+        return replace(decision, also=(*also, "photo_which_order"), listed=own)
+    reason = decision.handover_reason
+    if problem == "photo_unreadable":
+        reason = reason or "a photo could not be opened"
+    return replace(decision, also=(*also, problem or "photo_got"),
+                   order_id=decision.order_id or order_id, handover_reason=reason)
 
 
 def decide_lookup(order: StoredOrder) -> Decision:
@@ -170,9 +227,10 @@ def decide_refund(order: StoredOrder, rules: PolicyRules, claim: str, refund_sta
     def refund(state: str, reason: str) -> Decision:
         status = "queued" if state == "approved" else "pending_approval"
         outcome = "refund_queued" if state == "approved" else "refund_pending"
+        waits_for_photo = needs_photo and state == "pending_approval"
         return Decision(
             outcome, "refund_request", status, number, also=also,
-            refund=NewRefund(order.total_bdt, state, reason),
+            refund=NewRefund(order.total_bdt, state, reason, waits_for_photo),
         )
 
     if order.total_bdt > AUTO_REFUND_LIMIT_BDT:

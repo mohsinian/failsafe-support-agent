@@ -86,18 +86,39 @@ class CustomerSession:
 
     def add_refund(
         self, order_id: str, amount_bdt: int, state: str, reason: str,
-        policy_version: int | None, event_id: str,
+        policy_version: int | None, event_id: str, needs_photo: bool = False,
     ) -> int:
         """Create the refund and return its number."""
         # One key per order: the provider sees the same one on every attempt.
         key = f"refund:{self.scope.tenant}:{order_id}"
         (refund_id,) = self.conn.execute(
             "INSERT INTO refunds (tenant, order_id, amount_bdt, state, reason, "
-            "idempotency_key, policy_version, event_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
-            "RETURNING id",
-            (self.scope.tenant, order_id, amount_bdt, state, reason, key, policy_version, event_id),
+            "idempotency_key, policy_version, event_id, needs_photo) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            (self.scope.tenant, order_id, amount_bdt, state, reason, key, policy_version, event_id,
+             needs_photo),
         ).fetchone()
         return refund_id
+
+    # Photos: a customer can add one to their own order and count them, never read one.
+
+    def photo_counts(self) -> dict[str, int]:
+        rows = self.conn.execute(
+            "SELECT order_id, count(*) FROM photos WHERE tenant = %s GROUP BY order_id",
+            (self.scope.tenant,),
+        ).fetchall()
+        return dict(rows)
+
+    def add_photo(
+        self, order_id: str, event_id: str, jpeg: bytes, sha256: str,
+        verdict: dict | None, checked_by: str | None,
+    ) -> None:
+        self.conn.execute(
+            "INSERT INTO photos (tenant, order_id, event_id, picture, sha256, verdict, checked_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (self.scope.tenant, order_id, event_id, jpeg, sha256,
+             Jsonb(verdict) if verdict else None, checked_by),
+        )
 
     def add_handover(self, event_id: str, reason: str) -> None:
         self.conn.execute(
@@ -162,6 +183,15 @@ class CustomerSession:
         return self.conn.execute(
             query + (" FOR UPDATE" if lock else ""), (*self.who, event_id)
         ).fetchone()
+
+    def last_language(self) -> str | None:
+        """The language of our last reply to this customer, for a message without words."""
+        row = self.conn.execute(
+            "SELECT response->>'language' FROM events WHERE tenant = %s AND phone = %s "
+            "AND state = 'done' ORDER BY received_at DESC LIMIT 1",
+            self.who,
+        ).fetchone()
+        return row[0] if row else None
 
     def release_event(self, event_id: str) -> None:
         self.conn.execute(
