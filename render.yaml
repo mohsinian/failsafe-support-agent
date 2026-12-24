@@ -20,7 +20,9 @@ services:
       - key: ZAI_API_KEY
         sync: false # first model: a Z.ai Standard API key
       - key: GEMINI_API_KEY
-        sync: false # second model
+        sync: false # second model, and the first to listen to voice messages
+      - key: ELEVENLABS_API_KEY
+        sync: false # optional: listens when Gemini cannot
 
   # The client's payment mock. It keeps refunds in memory, so CI never redeploys
   # it. On the free plan it is reachable by anyone who knows its URL.

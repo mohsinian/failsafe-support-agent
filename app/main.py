@@ -13,7 +13,7 @@ import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-from app import approval_routes, audit_routes, db, llm, payments, policy_routes, worker
+from app import approval_routes, audit_routes, db, llm, payments, policy_routes, voice, worker
 from app.config import settings
 from app.pipeline import handle_event
 from app.schemas import Event
@@ -56,6 +56,11 @@ def get_understander() -> Understander:
     return llm.ModelChain(models) if models else KeywordRules()
 
 
+def get_transcriber() -> voice.Transcription:
+    """For voice messages: the transcribers that have a key, made anew per message."""
+    return voice.Transcription(voice.configured())
+
+
 @app.get("/health")
 def health():
     """Is the process up, and which commit is it? Deliberately does not query the database.
@@ -81,12 +86,17 @@ def ready():
         "database": status,
         "payments": "ok" if payments.reachable() else "unreachable",
         "models": [model.model for model in llm.configured()],
+        "voice": [ear.model for ear in voice.configured()],
     }
 
 
 @app.post("/webhook")
-def webhook(event: Event, understander: Understander = Depends(get_understander)):
+def webhook(
+    event: Event,
+    understander: Understander = Depends(get_understander),
+    transcriber: voice.Transcription = Depends(get_transcriber),
+):
     if db.customer_pool is None:
         raise HTTPException(503, detail="No database is configured. Nothing was done.")
-    status, body = handle_event(event, understander)
+    status, body = handle_event(event, understander, transcriber)
     return JSONResponse(body, status_code=status)

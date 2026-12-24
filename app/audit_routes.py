@@ -45,6 +45,9 @@ def message_trail(tenant: str, event_id: str, refund_id: int | None = None) -> d
         ).fetchall()
     if not (message or entries or refunds):
         return None
+    if message and not message["text"]:
+        # A voice message: what was heard is in the agent's entry.
+        message["heard"] = next((e["inputs"]["heard"] for e in entries if "heard" in e["inputs"]), None)
     return {"message": message, "refunds": refunds, "entries": entries, "model_calls": calls}
 
 

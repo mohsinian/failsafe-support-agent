@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     gemini_timeout_seconds: float = 6
     llm_daily_budget_usd: float = 1.0  # once spent, keyword rules until midnight in Bangladesh
 
+    # Voice messages are written down by Gemini (the key above), then ElevenLabs
+    # if that fails. With neither key, a voice message goes to a person.
+    elevenlabs_api_key: str = ""
+    elevenlabs_model: str = "scribe_v3"
+    elevenlabs_url: str = "https://api.elevenlabs.io/v1"
+    transcribe_timeout_seconds: float = 12  # each; listening takes longer than reading
+
     refund_workers: int = 4  # threads that pay approved refunds; 0 turns them off
     refund_poll_seconds: float = 2  # how often an idle worker looks for work
     refund_lease_seconds: float = 60  # must be longer than one attempt (two provider calls)

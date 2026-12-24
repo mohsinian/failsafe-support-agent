@@ -149,7 +149,16 @@ SENTENCES = {
         "Sorry, bujhte parini. Apni ki order er obostha jante, cancel korte, thikana change korte, naki refund chaite chan?",
     ),
     "answer": ("", "", ""),  # the checked policy answer is the whole reply
+    "voice_unheard": (
+        "We could not understand your voice message. Please type it. Our team has been told, and a person will contact you on this number.",
+        "আপনার ভয়েস মেসেজটি আমরা বুঝতে পারিনি। অনুগ্রহ করে লিখে পাঠান। আমাদের টিমকে জানানো হয়েছে, একজন কর্মী এই নম্বরে আপনার সাথে যোগাযোগ করবেন।",
+        "Apnar voice message ta amra bujhte parini. Doya kore likhe pathan. Amader team ke janano hoyeche, ekjon ei number e jogajog korben.",
+    ),
 }
+
+# Put in front of the reply to a voice message.
+HEARD = ('I heard: "{words}"', 'আমি শুনেছি: "{words}"', 'Ami shunechi: "{words}"')
+MAX_HEARD = 200  # characters shown back
 
 ORDER_STATUS = {
     "placed": ("placed", "গ্রহণ করা হয়েছে", "order neya hoyeche"),
@@ -167,6 +176,11 @@ REFUND_STATE = {
     "rejected": ("declined", "অনুমোদন হয়নি", "approve hoyni"),
     "needs_review": ("being checked by a person", "একজন কর্মী যাচাই করছেন", "ekjon check korchen"),
 }
+
+
+def heard(words: str, language: str) -> str:
+    shown = words if len(words) <= MAX_HEARD else words[:MAX_HEARD].rstrip() + "…"
+    return HEARD[LANGUAGES.index(language)].format(words=shown)
 
 
 def render(

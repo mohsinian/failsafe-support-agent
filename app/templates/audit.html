@@ -31,8 +31,13 @@
   {% if trail.message %}
   <h2>Message {{ trail.message.event_id }} <span class="count">{{ trail.message.tenant }}, {{ when(trail.message.received_at) }} Dhaka</span></h2>
   <div class="card pad">
+    {% if trail.message.text %}
     <div class="muted">The customer wrote</div>
     <blockquote>{{ trail.message.text }}</blockquote>
+    {% else %}
+    <div class="muted">The customer sent a voice message. We heard</div>
+    <blockquote>{{ trail.message.heard or "(nothing we could write down)" }}</blockquote>
+    {% endif %}
     {% if trail.message.response %}
     <div class="muted">We replied</div>
     <blockquote>{{ trail.message.response.reply }}</blockquote>

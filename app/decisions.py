@@ -209,6 +209,26 @@ def decide(
     orders: list[StoredOrder],
     rules: PolicyRules,
     refunds: dict[str, str],
+    by_voice: bool = False,  # `message` is what was heard, which may be wrong
+) -> Decision:
+    decision = _decide(understanding, message, orders, rules, refunds)
+    if by_voice and decision.new_address:
+        # A wrong house number is easy to mishear and would be saved as it is.
+        return handover("a new address heard in a voice message: a person confirms it",
+                        order_id=decision.order_id)
+    if by_voice and decision.refund:
+        # Tells the approver to check what was asked.
+        noted = replace(decision.refund, reason=f"{decision.refund.reason}; asked by voice")
+        return replace(decision, refund=noted)
+    return decision
+
+
+def _decide(
+    understanding: Understanding,
+    message: str,
+    orders: list[StoredOrder],
+    rules: PolicyRules,
+    refunds: dict[str, str],
 ) -> Decision:
     intent = understanding.intent
     if intent == "handover":

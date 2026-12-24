@@ -20,23 +20,26 @@ from app.reply_check import problem_with
 from app.schemas import Event
 from app.scope import CustomerScope, CustomerSession, customer_session
 from app.understanding import CHANGING_INTENTS, KeywordRules, Understander, Understanding
+from app.voice import Spoken, Transcription
 
 LEASE_SECONDS = 30  # after this, a delivery may take over an unfinished event
+VOICE_LEASE_SECONDS = 60  # longer, as listening comes before reading
 WAIT_SECONDS = 10  # how long a duplicate waits for the first delivery to finish
 
 log = logging.getLogger(__name__)
 
 
-def handle_event(event: Event, understander: Understander) -> tuple[int, dict]:
+def handle_event(event: Event, understander: Understander, transcriber: Transcription) -> tuple[int, dict]:
     """Return the HTTP status and body."""
     scope = CustomerScope.from_envelope(event.tenant, event.sender)
     if scope is None:
         return 422, {"detail": "`from` is not a Bangladeshi mobile number"}
 
+    lease = VOICE_LEASE_SECONDS if event.audio else LEASE_SECONDS
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
         with customer_session(scope) as session:
-            claimed = session.claim_event(event, LEASE_SECONDS)
+            claimed = session.claim_event(event, lease)
             stored = None if claimed else session.event_state(event.event_id)
             if stored and stored[0] == "done":
                 session.audit(event.event_id, "none", "duplicate", {}, stored[1]["policy_version"])
@@ -53,7 +56,7 @@ def handle_event(event: Event, understander: Understander) -> tuple[int, dict]:
         time.sleep(0.2)
 
     try:
-        return 200, _process(scope, event, understander)
+        return 200, _process(scope, event, understander, transcriber)
     except Exception:
         # Let a redelivery retry at once instead of waiting for the lease.
         with contextlib.suppress(Exception), customer_session(scope) as session:
@@ -61,16 +64,28 @@ def handle_event(event: Event, understander: Understander) -> tuple[int, dict]:
         raise
 
 
-def _process(scope: CustomerScope, event: Event, understander: Understander) -> dict:
+def _process(
+    scope: CustomerScope, event: Event, understander: Understander, transcriber: Transcription
+) -> dict:
     with customer_session(scope) as session:
         orders = session.orders()
         policy = session.policy(today_in_dhaka())
 
     # Outside any transaction: a slow model must not hold locks or connections.
-    understanding, source = _understand(understander, event.text, orders, policy.text if policy else "")
+    spoken = transcriber.listen(event.audio) if event.audio else None
+    message = spoken.words if spoken else event.text
+    if message:
+        understanding, source = _understand(understander, message, orders, policy.text if policy else "")
+        if spoken and understanding.language == "banglish":
+            # Banglish is a way of typing. Someone who spoke Bangla is answered in Bangla.
+            understanding = understanding.model_copy(update={"language": "bn"})
+    else:
+        # A voice message nobody could write down. There is nothing to read.
+        understanding, source = Understanding(intent="handover", language="bn"), "nobody"
 
     # Recorded on their own, so the cost is kept even if what follows fails.
-    if calls := getattr(understander, "calls", None):
+    calls = [*(transcriber.calls if spoken else []), *(getattr(understander, "calls", None) or [])]
+    if calls:
         with customer_session(scope) as session:
             session.add_model_calls(event.event_id, calls)
 
@@ -79,7 +94,7 @@ def _process(scope: CustomerScope, event: Event, understander: Understander) -> 
         if state == "done":
             # Another delivery finished it while this one was thinking.
             return {**response, "duplicate": True}
-        return _act(session, event, understanding, source, policy)
+        return _act(session, event, message, spoken, understanding, source, policy)
 
 
 def _understand(
@@ -95,8 +110,8 @@ def _understand(
 
 
 def _act(
-    session: CustomerSession, event: Event, understanding: Understanding,
-    source: str, policy: Policy | None,
+    session: CustomerSession, event: Event, message: str, spoken: Spoken | None,
+    understanding: Understanding, source: str, policy: Policy | None,
 ) -> dict:
     """Decide, change the data and store the reply, all in the caller's transaction."""
     rules = policy.rules if policy else PolicyRules()
@@ -104,10 +119,12 @@ def _act(
     last_seq = session.lock_conversation()
     orders = session.orders()  # read again: nothing else can change them now
 
-    if understanding.intent in CHANGING_INTENTS and event.seq <= last_seq:
+    if not message:
+        decision = handover("a voice message could not be written down", "voice_unheard")
+    elif understanding.intent in CHANGING_INTENTS and event.seq <= last_seq:
         decision = Decision("superseded", understanding.intent, "superseded")
     else:
-        decision = decide(understanding, event.text, orders, rules, session.refunds())
+        decision = decide(understanding, message, orders, rules, session.refunds(), spoken is not None)
     if source == KeywordRules.name and decision.outcome == "handover":
         # The rules hand over because they cannot read the message, not because anyone asked.
         decision = handover("no model was available to read the message", "handover")
@@ -128,9 +145,16 @@ def _act(
         order = session.order(decision.order_id)  # as it is after the change
         refund_state = session.refunds().get(decision.order_id)
 
+    reply = replies.render(decision, understanding.language, order, refund_state, answer)
+    if decision.outcome == "voice_unheard":
+        # We could not hear which language they spoke, so say it in English too.
+        reply = f"{reply} {replies.render(decision, 'en', order, refund_state)}"
+    elif spoken:
+        # Shown back, so that a word heard wrong does not go unnoticed.
+        reply = f"{replies.heard(spoken.words, understanding.language)} {reply}"
     response = {
         "event_id": event.event_id,
-        "reply": replies.render(decision, understanding.language, order, refund_state, answer),
+        "reply": reply,
         "language": understanding.language,
         "intent": understanding.intent,
         "action": {"type": decision.action, "status": decision.status, "order_id": decision.order_id},
@@ -147,6 +171,9 @@ def _act(
         "handover_reason": decision.handover_reason,
         "refund_reason": decision.refund.reason if decision.refund else None,
     }
+    if spoken:
+        # The audit log cannot be changed afterwards: what was heard is kept here.
+        inputs |= {"heard": spoken.words, "heard_by": spoken.heard_by, "recording": spoken.recording}
     session.audit(event.event_id, decision.action, decision.status, inputs, version, refund_id)
     session.finish_event(event.event_id, response)
     session.record_seq(event.seq)

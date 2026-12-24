@@ -34,6 +34,7 @@ services:
       # Taken from your shell or .env if set. Without them, keyword rules answer.
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       ZAI_API_KEY: ${ZAI_API_KEY:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
     ports: ["8000:8000"]
     depends_on:
       db:

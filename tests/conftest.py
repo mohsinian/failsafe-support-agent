@@ -27,6 +27,7 @@ def no_real_models():
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(settings, "gemini_api_key", "")
         patch.setattr(settings, "zai_api_key", "")
+        patch.setattr(settings, "elevenlabs_api_key", "")
         yield
 
 
@@ -139,6 +140,8 @@ def model_server(monkeypatch):
         "gemini_url": fake.url, "gemini_timeout_seconds": 0.5,
         "zai_api_key": "test-key", "zai_model": "glm-5.3-flash",
         "zai_url": fake.url, "zai_timeout_seconds": 0.5,
+        "elevenlabs_api_key": "test-key", "elevenlabs_model": "scribe_v3",
+        "elevenlabs_url": fake.url, "transcribe_timeout_seconds": 0.5,
         "llm_daily_budget_usd": 1.0,
     }.items():
         monkeypatch.setattr(settings, name, value)
