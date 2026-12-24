@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Refund approvals</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1.5rem; color: #1a1a1a; background: #fff; }
+  h2 { font-size: 1.1rem; margin-top: 2rem; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+  th, td { border-bottom: 1px solid #ddd; padding: .5rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f5f5f5; }
+  .keep, td:last-child { white-space: nowrap; }
+  form { display: inline; }
+  button { padding: .35rem .8rem; cursor: pointer; }
+  .message { background: #eef6ee; border: 1px solid #bcd8bc; padding: .6rem .9rem; }
+  .muted { color: #666; }
+</style>
+</head>
+<body>
+<h1>Refund approvals</h1>
+<p class="muted">Signed in as {{ approver.name }} ({{ approver.brands | join(", ") }})</p>
+
+{% if message == "saved" %}<p class="message">Your decision was saved.</p>
+{% elif message == "already" %}<p class="message">Someone else had already decided that refund. Nothing was changed.</p>
+{% elif message == "missing" %}<p class="message">That refund does not exist.</p>{% endif %}
+
+{% macro button(refund, decision, label) %}
+<form method="post" action="/approvals/{{ refund.id }}">
+  <input type="hidden" name="csrf" value="{{ approver.csrf_token }}">
+  <input type="hidden" name="decision" value="{{ decision }}">
+  <button type="submit">{{ label }}</button>
+</form>
+{% endmacro %}
+
+{% macro order_cells(refund) %}
+<td>{{ refund.id }}</td>
+<td>{{ refund.tenant }}</td>
+<td class="keep">{{ refund.order_id }}<br><span class="muted">{{ refund.item or "item unknown" }}</span></td>
+<td class="keep">BDT {{ refund.amount_bdt }}</td>
+<td>{{ refund.order_status or "unknown" }}, {{ refund.payment or "unknown" }}<br><span class="muted">{{ refund.phone }}</span></td>
+{% endmacro %}
+
+<h2>Waiting for approval ({{ waiting | length }})</h2>
+{% if waiting %}
+<div class="scroll"><table>
+  <tr><th>#</th><th>Brand</th><th>Order</th><th>Amount</th><th>Order status, payment, phone</th><th>Why it is here</th><th>Decision</th></tr>
+  {% for refund in waiting %}
+  <tr>
+    {{ order_cells(refund) }}
+    <td>{{ refund.reason }}</td>
+    <td>{{ button(refund, "approve", "Approve") }} {{ button(refund, "reject", "Reject") }}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}<p class="muted">Nothing is waiting.</p>{% endif %}
+
+<h2>Payment needs a person ({{ review | length }})</h2>
+{% if review %}
+<p class="muted">The provider did not confirm these. Check its records. "Try again" checks them before paying.</p>
+<div class="scroll"><table>
+  <tr><th>#</th><th>Brand</th><th>Order</th><th>Amount</th><th>Order status, payment, phone</th><th>Problem</th><th>Decision</th></tr>
+  {% for refund in review %}
+  <tr>
+    {{ order_cells(refund) }}
+    <td>{{ refund.note }} <span class="muted">({{ refund.attempts }} attempts)</span></td>
+    <td>{{ button(refund, "retry", "Try again") }}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}<p class="muted">Nothing is stuck.</p>{% endif %}
+
+<h2>Recent</h2>
+{% if others %}
+<div class="scroll"><table>
+  <tr><th>#</th><th>Brand</th><th>Order</th><th>Amount</th><th>State</th><th>Decided by</th><th>Provider reference</th></tr>
+  {% for refund in others %}
+  <tr>
+    <td>{{ refund.id }}</td>
+    <td>{{ refund.tenant }}</td>
+    <td>{{ refund.order_id }}</td>
+    <td>BDT {{ refund.amount_bdt }}</td>
+    <td>{{ refund.state }}</td>
+    <td>{{ refund.decided_by or "automatic" }}</td>
+    <td class="muted">{{ refund.provider_refund_id or "" }}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}<p class="muted">Nothing yet.</p>{% endif %}
+</body>
+</html>

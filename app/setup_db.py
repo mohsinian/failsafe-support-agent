@@ -13,6 +13,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from app.approvers import parse_approvers, token_hash
 from app.config import settings
 from app.db import CUSTOMER_ROLE, OPS_ROLE, role_password
 from app.orders_cleaner import clean_file
@@ -81,6 +82,19 @@ def seed_policies(conn: psycopg.Connection) -> None:
         )
 
 
+def sync_approvers(conn: psycopg.Connection, spec: str) -> None:
+    """Make the approver list match the APPROVERS setting. Unset: leave it as it is."""
+    approvers = parse_approvers(spec)
+    if not approvers:
+        return
+    conn.execute("DELETE FROM approvers")
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO approvers (name, token_hash, brands, is_admin) VALUES (%s, %s, %s, %s)",
+            [(name, token_hash(token), brands, admin) for name, token, brands, admin in approvers],
+        )
+
+
 def setup_database(owner_url: str) -> list[str]:
     """Return the names of the migrations that were applied this time."""
     # Leaving the block commits; an exception rolls everything back.
@@ -90,6 +104,7 @@ def setup_database(owner_url: str) -> list[str]:
         set_role_passwords(conn, owner_url)
         load_orders(conn)
         seed_policies(conn)
+        sync_approvers(conn, settings.approvers)
     return applied
 
 

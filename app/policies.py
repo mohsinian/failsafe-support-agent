@@ -11,7 +11,7 @@ from typing import Literal
 
 from psycopg import Connection
 from psycopg.rows import dict_row
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 # Effective dates are Bangladesh dates. The country has no daylight saving.
 DHAKA = timezone(timedelta(hours=6))
@@ -34,6 +34,15 @@ class StatusRule(_Strict):
 class CancelRule(_Strict):
     cod: StatusRule | None = None
     prepaid: StatusRule | None = None
+
+    # Cancelling a prepaid order pays it back, sometimes with no approval, so a
+    # mistake in a new policy must not let a delivered order be "cancelled".
+    @field_validator("cod", "prepaid")
+    @classmethod
+    def _only_before_delivery(cls, rule: StatusRule | None) -> StatusRule | None:
+        if rule and {"delivered", "cancelled"} & set(rule.allow):
+            raise ValueError("a delivered or cancelled order cannot be allowed to be cancelled")
+        return rule
 
 
 class PolicyRules(_Strict):

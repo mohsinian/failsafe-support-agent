@@ -4,6 +4,7 @@ Routes are plain `def` functions: FastAPI runs each one in a thread pool, so
 blocking calls (database, model, payment provider) are safe to write normally.
 """
 
+import logging
 from contextlib import asynccontextmanager
 
 import anyio
@@ -11,7 +12,8 @@ import psycopg
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-from app import db
+from app import approval_routes, db, payments, policy_routes, worker
+from app.config import settings
 from app.pipeline import handle_event
 from app.schemas import Event
 from app.understanding import KeywordRules, Understander
@@ -19,16 +21,31 @@ from app.understanding import KeywordRules, Understander
 # The default is 40 threads, fewer than the 50 messages we must handle at once.
 THREADS = 100
 
+# Never log a message's text, a phone number or a key.
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+logging.getLogger("httpx2").setLevel(logging.WARNING)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     anyio.to_thread.current_default_thread_limiter().total_tokens = THREADS
     db.open_pool()
+    stop_workers = worker.start() if db.ops_pool and settings.refund_workers else None
     yield
+    if stop_workers:
+        stop_workers.set()
     db.close_pool()
 
 
 app = FastAPI(title="Failsafe support agent", lifespan=lifespan)
+app.include_router(approval_routes.router)
+app.include_router(policy_routes.router)
+
+
+@app.exception_handler(psycopg.OperationalError)
+def database_unreachable(request, error):
+    # Includes "no connection available". Sending the same request again is safe.
+    return JSONResponse({"detail": "We could not process this yet. Please send it again."}, status_code=503)
 
 
 def get_understander() -> Understander:
@@ -44,20 +61,20 @@ def health():
 
 @app.get("/ready")
 def ready():
-    """Can the service reach its database?"""
+    """Can the service reach its database? Also reports the payment provider.
+
+    A payment outage does not make the service unready: messages are still
+    answered, and refunds wait in the database.
+    """
     status = db.database_status()
     if status != "ok":
         raise HTTPException(503, detail={"database": status})
-    return {"database": status}
+    return {"database": status, "payments": "ok" if payments.reachable() else "unreachable"}
 
 
 @app.post("/webhook")
 def webhook(event: Event, understander: Understander = Depends(get_understander)):
     if db.customer_pool is None:
         raise HTTPException(503, detail="No database is configured. Nothing was done.")
-    try:
-        status, body = handle_event(event, understander)
-    except psycopg.OperationalError:
-        # Includes "no connection available". Sending the same event again is safe.
-        raise HTTPException(503, detail="We could not process this yet. Please send it again.")
+    status, body = handle_event(event, understander)
     return JSONResponse(body, status_code=status)

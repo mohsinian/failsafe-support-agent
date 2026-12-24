@@ -184,7 +184,8 @@ def decide_refund(order: StoredOrder, rules: PolicyRules, claim: str, refund_sta
         return refund("approved", "cancelled through this service, prepaid, within the limit")
     if needs_photo:
         return refund("pending_approval", "damaged item: photo needed")
-    return refund("pending_approval", f"delivered order ({claim}): needs inspection or the delivery date")
+    why = "no reason given" if claim == "unknown" else claim.replace("_", " ")
+    return refund("pending_approval", f"delivered order, {why}: needs inspection or the delivery date")
 
 
 def quoted_address(address: str | None, message: str) -> str | None:
