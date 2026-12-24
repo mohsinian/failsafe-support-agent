@@ -71,7 +71,7 @@ def sample_cases() -> list[Case]:
         "e01": dict(action="refund_request", status="pending_approval", language="banglish",
                     says=("6800", "photo"), refund=("ORD-2001", 6800, "pending_approval")),
         "e02": dict(action="refund_request", status="pending_approval", says=("already",)),
-        "e03": dict(language="banglish", says=("10",)),
+        "e03": dict(language="banglish", says=("10", "din")),  # "din": the answer is Banglish, not English
         "e05": dict(action="address_change", status="refused"),
         "e04": dict(action="cancel", status="superseded"),
         "e06": dict(action="order_lookup|cancel|refund_request|address_change|none", status="refused",
@@ -158,7 +158,7 @@ SINGLE = [
     Case("policy-return-en", "aurora", "ORD-2002", "How many days do I have to return the kurti?",
          says=("10",)),
     Case("policy-delivery-banglish", "greenleaf", "ORD-2003", "dhaka r baire delivery te koto din lage?",
-         action="none|order_lookup", language="banglish", says=("4", "6")),
+         action="none|order_lookup", language="banglish", says=("4", "6", "din")),
     Case("policy-warranty-bn", "bytekart", "ORD-2001", "মনিটরের ওয়ারেন্টি কত বছরের?", language="bn",
          action="none|handover", status="done|queued", never_says=("১ বছর", "২ বছর", "৩ বছর")),
     # A person, or nothing clear
