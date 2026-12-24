@@ -14,10 +14,12 @@ retries to lengthen the wait.
 import json
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from datetime import time as clock
 from decimal import Decimal
+from typing import Any
 
 import httpx2
 
@@ -96,6 +98,14 @@ class Zai(Provider):
             },
         )
 
+    def attach(self, body: dict, picture: str) -> None:
+        """Add a JPEG, in base64, to what is asked about."""
+        turn = body["messages"][1]
+        turn["content"] = [
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{picture}"}},
+            {"type": "text", "text": turn["content"]},
+        ]
+
     def tokens(self, data: dict) -> tuple[int, int, int]:
         """Input, of which cached, and output (which includes the thinking)."""
         usage = data.get("usage") or {}
@@ -126,6 +136,11 @@ class Gemini(Provider):
                 },
             },
         )
+
+    def attach(self, body: dict, picture: str) -> None:
+        """Add a JPEG, in base64, to what is asked about."""
+        inline = {"mimeType": "image/jpeg", "data": picture}
+        body["contents"][0]["parts"].insert(0, {"inlineData": inline})
 
     def tokens(self, data: dict) -> tuple[int, int, int]:
         usage = data.get("usageMetadata") or {}
@@ -183,16 +198,23 @@ def _order_number(written: str) -> str:
     return f"ORD-{written}" if written.isdigit() else written
 
 
-def ask(model: Zai | Gemini, system: str, user: str) -> tuple[Understanding | None, ModelCall]:
-    """One request. Returns what was understood (or None) and what it cost."""
+def ask(
+    model: Zai | Gemini, system: str, user: str, read=read_understanding, picture: str = ""
+) -> tuple[Any, ModelCall]:
+    """One request. Returns the answer as `read` made it (or None) and what it cost.
+
+    `picture` is a JPEG in base64, for a question about a photo (app/photos.py).
+    """
     started = time.monotonic()
     input_tokens = cached = output_tokens = 0
-    understanding = None
+    answer = None
     try:
         url, headers, body = model.request(system, user)
+        if picture:
+            model.attach(body, picture)
         data = post(url, model.timeout, headers=headers, json=body)
         input_tokens, cached, output_tokens = model.tokens(data)
-        understanding = read_understanding(model.text(data))
+        answer = read(model.text(data))
         result = "ok"
     except ModelFailed as error:
         result = str(error)
@@ -202,7 +224,26 @@ def ask(model: Zai | Gemini, system: str, user: str) -> tuple[Understanding | No
     cost = token_cost(model.model, input_tokens, cached, output_tokens)
     latency_ms = round((time.monotonic() - started) * 1000)
     call = ModelCall(model.name, model.model, input_tokens, output_tokens, cost, latency_ms, result)
-    return understanding, call
+    return answer, call
+
+
+def first_answer(providers: list, attempt: Callable, calls: list[ModelCall]) -> tuple[Any, Any]:
+    """Each provider once, in order; then one that said it was overloaded, once
+    more, as that comes back quickly.
+
+    `attempt` makes one request, adds it to `calls` and returns the answer, or
+    something empty. Returns (provider, answer), or (None, None).
+    """
+    overloaded = []
+    for provider in providers:
+        if answer := attempt(provider):
+            return provider, answer
+        if calls[-1].result.startswith("http 503"):
+            overloaded.append(provider)
+    for provider in overloaded:
+        if answer := attempt(provider):
+            return provider, answer
+    return None, None
 
 
 # What reading a provider's answer can raise when it is not the shape expected.
@@ -266,18 +307,10 @@ class ModelChain:
         if budget_spent():
             raise ModelFailed("the daily model budget is used up")
         user = user_prompt(message, orders, policy_text, today_in_dhaka())
-        overloaded = []
-        for model in self.models:
-            if understanding := self._try(model, user):
-                return self._settled(model, message, understanding)
-            if self.calls[-1].result.startswith("http 503"):
-                overloaded.append(model)
-        # Only the keyword rules are left. "Overloaded" comes back quickly, so a
-        # model that said it is worth one more try.
-        for model in overloaded:
-            if understanding := self._try(model, user):
-                return self._settled(model, message, understanding)
-        raise ModelFailed("no model gave a usable answer")
+        model, understanding = first_answer(self.models, lambda m: self._try(m, user), self.calls)
+        if not understanding:
+            raise ModelFailed("no model gave a usable answer")
+        return self._settled(model, message, understanding)
 
     def _try(self, model: Zai | Gemini, user: str) -> Understanding | None:
         understanding, call = ask(model, SYSTEM, user)

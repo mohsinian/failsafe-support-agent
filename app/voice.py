@@ -138,8 +138,7 @@ class Spoken:
 
 
 class Transcription:
-    """Each transcriber once, in order; then one that said it was overloaded, once
-    more, as a model that reads is (app/llm.py). Made anew for every message."""
+    """The transcribers, in the order of llm.first_answer. Made anew for every message."""
 
     def __init__(self, ears: list):
         self.ears = ears
@@ -153,16 +152,8 @@ class Transcription:
         if ears and llm.budget_spent():
             log.warning("the daily model budget is used up, so nothing is transcribed")
             ears = []
-        overloaded = []
-        for ear in ears:
-            if words := self._try(ear, content, audio.mime_type):
-                return Spoken(words, ear.model, recording)
-            if self.calls[-1].result.startswith("http 503"):
-                overloaded.append(ear)
-        for ear in overloaded:
-            if words := self._try(ear, content, audio.mime_type):
-                return Spoken(words, ear.model, recording)
-        return Spoken("", None, recording)
+        ear, words = llm.first_answer(ears, lambda e: self._try(e, content, audio.mime_type), self.calls)
+        return Spoken(words or "", ear.model if ear else None, recording)
 
     def _try(self, ear, content: bytes, mime_type: str) -> str:
         words, call = ear.hear(content, mime_type)
