@@ -74,7 +74,7 @@ Use a development database, never the live one: a running app pays whatever refu
 .venv\Scripts\python -m pytest
 ```
 
-The database tests need Postgres: with `TEST_DATABASE_URL` or `DATABASE_URL` set they create a database of their own and drop it afterwards, and with neither they are skipped. Against a distant database the whole suite takes about 12 minutes; in CI it takes under one.
+The database tests need Postgres: with `TEST_DATABASE_URL` or `DATABASE_URL` set they create a database of their own and drop it afterwards, and with neither they are skipped. Against a distant database the whole suite takes about 14 minutes; in CI it takes under one.
 
 The crash test kills the app in the middle of paying 60 refunds, three times, and checks that none is paid twice or left unfinished:
 

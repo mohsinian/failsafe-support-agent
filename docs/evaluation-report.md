@@ -48,7 +48,7 @@ Listening took 1.8 to 8.1 s and cost about USD 0.0001 for a recording of a few s
 
 **This is the easy case.** A computer voice is clear, with no background noise, dialect or mixed Bangla and English, and it comes from the same company as the listener. Real phone recordings have not been tried. ElevenLabs, the second transcriber, is tested only against a stand-in: no real request has been made to it.
 
-## Suite A: 334 automated tests on real Postgres
+## Suite A: 364 automated tests on real Postgres
 
 All passed on 24 December, on a PC and in CI.
 
@@ -62,6 +62,7 @@ All passed on 24 December, on a PC and in CI.
 | Approvals | 17 | Sign-in, brands, two approvers at once (B05) |
 | Policies | 16 | Effective dates, publishing without a redeploy (B11) |
 | Audit view | 5 | Who did what, and who may read it |
+| Voice messages | 30 | Both transcribers and their failures, the voice guards, refused requests |
 | Chaos | 1 | 200 refunds against the randomly failing mock |
 | Data cleaning, phone numbers, basics | 46 | The export, identity, the unchanged mock |
 
