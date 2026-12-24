@@ -17,10 +17,10 @@ services:
         sync: false # the mock's public URL; free services can't receive private traffic
       - key: APPROVERS
         sync: false # who may approve refunds, with their tokens (see .env.example)
-      - key: LLM_API_KEY
-        sync: false # Z.ai Standard API key (primary model)
-      - key: LLM_API_KEY_FALLBACK
-        sync: false # Gemini API key (fallback model)
+      - key: GEMINI_API_KEY
+        sync: false # first model
+      - key: ZAI_API_KEY
+        sync: false # second model: a Z.ai Standard API key
 
   # The client's payment mock. It keeps refunds in memory, so CI never redeploys
   # it. On the free plan it is reachable by anyone who knows its URL.

@@ -62,11 +62,13 @@ curl.exe -H "Content-Type: application/json" -d '@message.json' http://localhost
 
 ## The models
 
-Set `LLM_API_KEY` (a Z.ai Standard API key, for GLM-5.3-Flash) and `LLM_API_KEY_FALLBACK` (a Gemini key, for Gemini 3.5 Flash-Lite) in `.env`. Either alone works, and with neither the app still runs.
+Set `GEMINI_API_KEY` (for Gemini 3.5 Flash-Lite, asked first) and `ZAI_API_KEY` (a Z.ai Standard API key, asked if Gemini fails) in `.env`. Either alone works, and with neither the app still runs.
+
+The second model is GLM-4.7-Flash, which is free but often too busy to answer, so it is a weak backup. With a paid Z.ai balance, set `ZAI_MODEL=glm-5.3-flash`.
 
 **What a model does.** It gets the message, today's date, this customer's orders (no phone number) and the brand's policy, and answers with a small JSON form: what is wanted, in which language, which order. It cannot do anything. The code decides from the database and the brand's rules, and picks the order to change from what the customer wrote. The only model-written text a customer sees is an answer to a policy question, and it is sent only if every number in it can be traced to the policy or their orders.
 
-**When a model fails.** Slow (8 seconds, then 6), down, blocked, cut short or not the shape asked for: the next model is tried, once each (the last one once more if it only says it is overloaded). With none left, or after `LLM_DAILY_BUDGET_USD` is spent in a day, keyword rules take over. They change nothing: an order can be looked up, and everything else goes to a person, which the reply says. Every request is recorded in `llm_calls` with its tokens, cost and time.
+**When a model fails.** Slow (8 seconds, then 6), down, blocked, cut short or not the shape asked for: the next model is tried. If none answers, one that said it was overloaded is tried once more. With none left, or after `LLM_DAILY_BUDGET_USD` is spent in a day, keyword rules take over. They change nothing: an order can be looked up, and everything else goes to a person, which the reply says. Every request is recorded in `llm_calls` with its tokens, cost and time.
 
 To check the real models against the cases they should understand (it calls them, so it costs money, though well under a US cent):
 
@@ -114,7 +116,7 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 ## Deploy (Render and Neon)
 
 1. Create a Neon Postgres project in the Singapore region.
-2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service. For `DATABASE_URL`, use Neon's direct connection string (turn "Connection pooling" off, so the hostname has no `-pooler`): the app keeps its own pool. Set `APPROVERS` to the people who may approve refunds; without it nobody can. Set `LLM_API_KEY` and `LLM_API_KEY_FALLBACK` for the models; without them the app uses keyword rules. `/ready` lists the models that have a key.
+2. In Render, choose New > Blueprint and select this repo. Enter `DATABASE_URL`, and set `PAYMENTS_URL` to the public URL of the mock service. For `DATABASE_URL`, use Neon's direct connection string (turn "Connection pooling" off, so the hostname has no `-pooler`): the app keeps its own pool. Set `APPROVERS` to the people who may approve refunds; without it nobody can. Set `GEMINI_API_KEY` and `ZAI_API_KEY` for the models; without them the app uses keyword rules. `/ready` lists the models that have a key.
 3. In CircleCI, add this repo as a project. In the project settings, set the environment variable `RENDER_DEPLOY_HOOK_URL` to the app service's deploy hook.
 4. Push to `main`. CircleCI tests the commit, then asks Render to deploy it.
 

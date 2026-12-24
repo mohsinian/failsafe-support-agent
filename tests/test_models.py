@@ -26,6 +26,11 @@ client = TestClient(app)
 ids = count(1)
 
 
+def configured(name):
+    """The adapter for "gemini" (tried first) or "glm" (second)."""
+    return llm.configured()[{"gemini": 0, "glm": 1}[name]]
+
+
 # What a model is given, and what is accepted back. No database.
 
 
@@ -70,19 +75,6 @@ def test_an_answer_of_another_shape_is_not_accepted(answer):
         llm.read_understanding(answer)
 
 
-def test_a_good_answer_and_its_cost(model_server):
-    glm, gemini = llm.configured()
-
-    understanding, call = llm.ask(glm, "task", "request")
-    assert understanding.intent == "order_lookup"
-    # 800 new input at 0.15, 200 cached at 0.03 and 100 output at 0.50, per million.
-    assert (call.result, call.cost_usd) == ("ok", Decimal("0.000176"))
-
-    understanding, call = llm.ask(gemini, "task", "request")
-    # 1000 input at 0.30, and 60 answered plus 40 thought at 2.50.
-    assert (call.result, call.output_tokens, call.cost_usd) == ("ok", 100, Decimal("0.00055"))
-
-
 @pytest.mark.parametrize(
     "message, said, language",
     [
@@ -96,19 +88,39 @@ def test_the_script_of_the_message_settles_the_language(message, said, language)
     assert llm.reply_language(message, said) == language
 
 
-def test_the_requests_ask_for_json_and_little_thinking(model_server):
-    for model in llm.configured():
-        llm.ask(model, "task", "request")
-    (_, glm_headers, glm), (_, gemini_headers, gemini) = model_server.requests
+def test_a_good_answer_and_its_cost(model_server, monkeypatch):
+    understanding, call = llm.ask(configured("gemini"), "task", "request")
+    assert understanding.intent == "order_lookup"
+    # 1000 input at 0.30, and 60 answered plus 40 thought at 2.50, per million.
+    assert (call.result, call.output_tokens, call.cost_usd) == ("ok", 100, Decimal("0.00055"))
 
-    assert glm_headers["Authorization"] == "Bearer test-key"
-    assert glm["response_format"] == {"type": "json_object"} and glm["reasoning_effort"] == "low"
+    assert llm.ask(configured("glm"), "task", "request")[1].cost_usd == 0  # the free model
+
+    monkeypatch.setattr(settings, "zai_model", "glm-5.3-flash")
+    # 800 new input at 0.15, 200 cached at 0.03 and 100 output at 0.50.
+    assert llm.ask(configured("glm"), "task", "request")[1].cost_usd == Decimal("0.000176")
+
+    monkeypatch.setattr(settings, "zai_model", "a-model-with-no-listed-price")
+    assert llm.ask(configured("glm"), "task", "request")[1].cost_usd > Decimal("0.0005")
+
+
+def test_the_requests_ask_for_json_and_little_thinking(model_server, monkeypatch):
+    llm.ask(configured("gemini"), "task", "request")
+    llm.ask(configured("glm"), "task", "request")
+    monkeypatch.setattr(settings, "zai_model", "glm-5.3-flash")
+    llm.ask(configured("glm"), "task", "request")
+    (_, gemini_headers, gemini), (_, glm_headers, free), (_, _, paid) = model_server.requests
+
     assert gemini_headers["x-goog-api-key"] == "test-key"
     assert gemini["generationConfig"]["responseMimeType"] == "application/json"
     assert gemini["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "minimal"}
+    assert glm_headers["Authorization"] == "Bearer test-key"
+    assert free["response_format"] == {"type": "json_object"}
+    assert free["thinking"] == {"type": "disabled"} and "reasoning_effort" not in free
+    assert paid["reasoning_effort"] == "low" and "thinking" not in paid
 
 
-@pytest.mark.parametrize("name", ["glm", "gemini"])
+@pytest.mark.parametrize("name", ["gemini", "glm"])
 @pytest.mark.parametrize(
     "step, result",
     [
@@ -122,10 +134,9 @@ def test_the_requests_ask_for_json_and_little_thinking(model_server):
     ],
 )
 def test_a_bad_answer_is_recorded_and_not_used(model_server, name, step, result):
-    model = llm.configured()[0 if name == "glm" else 1]
     getattr(model_server, name).append(step)
 
-    understanding, call = llm.ask(model, "task", "request")
+    understanding, call = llm.ask(configured(name), "task", "request")
 
     assert understanding is None
     assert any(part in call.result for part in result.split("|"))
@@ -134,21 +145,21 @@ def test_a_bad_answer_is_recorded_and_not_used(model_server, name, step, result)
 
 def test_the_providers_error_code_is_kept(model_server):
     model_server.glm.append("429")
-    assert llm.ask(llm.configured()[0], "task", "request")[1].result == "http 429 (1113)"
+    assert llm.ask(configured("glm"), "task", "request")[1].result == "http 429 (1113)"
 
 
 def test_an_unreachable_provider_is_a_failure(monkeypatch):
-    monkeypatch.setattr(settings, "llm_api_key", "test-key")
-    monkeypatch.setattr(settings, "llm_url", "http://127.0.0.1:9")
-    monkeypatch.setattr(settings, "llm_timeout_seconds", 2)
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(settings, "gemini_url", "http://127.0.0.1:9")
+    monkeypatch.setattr(settings, "gemini_timeout_seconds", 2)
     understanding, call = llm.ask(llm.configured()[0], "task", "request")
     assert understanding is None and call.result.startswith(("no answer", "timeout"))
 
 
 def test_only_models_with_a_key_are_tried(monkeypatch):
     assert llm.configured() == []
-    monkeypatch.setattr(settings, "llm_api_key_fallback", "test-key")
-    assert [model.model for model in llm.configured()] == [settings.llm_fallback_model]
+    monkeypatch.setattr(settings, "zai_api_key", "test-key")
+    assert [model.model for model in llm.configured()] == [settings.zai_model]
 
 
 # Through the webhook. Needs Postgres.
@@ -174,6 +185,10 @@ def rows(owner_url, query):
         return conn.execute(query).fetchall()
 
 
+def asked(server):
+    return [name for name, *_ in server.requests]
+
+
 CALLS = "SELECT provider, result FROM llm_calls ORDER BY id"
 
 
@@ -187,60 +202,62 @@ def test_the_primary_answers_and_the_call_is_recorded(server, owner_url):
     reply = send("cancel ORD-1005")
 
     assert reply["action"]["status"] == "done" and status_of(owner_url) == "cancelled"
-    assert rows(owner_url, CALLS) == [("zai", "ok")]
+    assert rows(owner_url, CALLS) == [("google", "ok")]
     audit = rows(owner_url, "SELECT inputs ->> 'understood_by' FROM audit_log")
-    assert audit == [(settings.llm_model,)]
+    assert audit == [(settings.gemini_model,)]
 
 
 def test_b10_with_the_primary_down_the_fallback_answers(server, owner_url):
-    server.glm.append("500")
+    server.gemini.append("500")
     server.answer = {"intent": "cancel", "language": "en"}
 
     reply = send("cancel ORD-1005")
 
     assert reply["action"]["status"] == "done" and status_of(owner_url) == "cancelled"
-    assert rows(owner_url, CALLS) == [("zai", "http 500 (1113)"), ("google", "ok")]
+    assert rows(owner_url, CALLS) == [("google", "http 500 (500)"), ("zai", "ok")]
 
 
-def test_an_overloaded_fallback_gets_one_more_try(server, owner_url):
-    server.glm.append("500")
+def test_an_overloaded_model_is_tried_again_when_the_other_fails_too(server, owner_url):
     server.gemini.append("503")
+    server.glm.append("429")
+
     reply = send("where is ORD-1005?")
+
     assert reply["action"]["type"] == "order_lookup"
-    assert [name for name, *_ in server.requests] == ["glm", "gemini", "gemini"]
-    assert [result for _, result in rows(owner_url, CALLS)] == ["http 500 (1113)", "http 503 (503)", "ok"]
+    assert asked(server) == ["gemini", "glm", "gemini"]
+    assert [result for _, result in rows(owner_url, CALLS)] == ["http 503 (503)", "http 429 (1113)", "ok"]
 
 
-def test_only_the_last_model_is_tried_again_and_only_once(server):
-    server.glm.append("503")
+def test_an_overloaded_model_gets_only_one_more_try(server):
     server.gemini += ["503", "503", "503"]
+    server.glm += ["500", "500"]
     send("where is ORD-1005?")
-    assert [name for name, *_ in server.requests] == ["glm", "gemini", "gemini"]
+    assert asked(server) == ["gemini", "glm", "gemini"]
 
 
 def test_b09_with_both_down_nothing_changes_and_a_person_is_asked(server, owner_url):
-    server.glm.append("hang")
-    server.gemini.append("500")
+    server.gemini.append("hang")
+    server.glm.append("500")
 
     reply = send("cancel ORD-1005")
 
     assert reply["action"] == {"type": "handover", "status": "queued", "order_id": None}
     assert "A person will contact you" in reply["reply"]
     assert status_of(owner_url) != "cancelled" and rows(owner_url, "SELECT 1 FROM refunds") == []
-    assert rows(owner_url, CALLS) == [("zai", "timeout"), ("google", "http 500 (500)")]
+    assert rows(owner_url, CALLS) == [("google", "timeout"), ("zai", "http 500 (1113)")]
     assert rows(owner_url, "SELECT reason FROM handovers") == [("no model was available to read the message",)]
 
 
 def test_with_both_down_an_order_can_still_be_looked_up(server, owner_url):
-    server.glm.append("500")
     server.gemini.append("junk")
+    server.glm.append("500")
     reply = send("where is ORD-1005?")
     assert reply["action"]["type"] == "order_lookup" and reply["action"]["order_id"] == "ORD-1005"
 
 
 def test_a_spent_budget_means_no_model_is_called(server, owner_url, monkeypatch):
     monkeypatch.setattr(settings, "llm_daily_budget_usd", 0.0001)
-    send("where is ORD-1005?")  # costs 0.000176, which is past the budget
+    send("where is ORD-1005?")  # costs 0.00055, which is past the budget
     server.requests.clear()
     server.answer = {"intent": "cancel", "language": "en"}
 
@@ -250,15 +267,15 @@ def test_a_spent_budget_means_no_model_is_called(server, owner_url, monkeypatch)
     assert reply["action"]["type"] == "handover" and status_of(owner_url) != "cancelled"
 
 
-def test_yesterdays_spending_does_not_count(server, owner_url, monkeypatch):
+def test_yesterdays_spending_does_not_count(server, owner_url):
     with psycopg.connect(owner_url) as conn:
         conn.execute(
             "INSERT INTO llm_calls (at, tenant, event_id, provider, model, input_tokens, output_tokens, "
             "cost_usd, latency_ms, result) VALUES (now() - interval '25 hours', 'bytekart', 'old', "
-            "'zai', 'm', 1, 1, 500, 1, 'ok')"
+            "'google', 'm', 1, 1, 500, 1, 'ok')"
         )
     send("where is ORD-1005?")
-    assert [name for name, *_ in server.requests] == ["glm"]
+    assert asked(server) == ["gemini"]
 
 
 def test_the_cost_is_kept_even_if_the_message_then_fails(server, owner_url, monkeypatch):
@@ -268,7 +285,7 @@ def test_the_cost_is_kept_even_if_the_message_then_fails(server, owner_url, monk
     monkeypatch.setattr(CustomerSession, "audit", fail)
     with pytest.raises(RuntimeError):
         send("where is ORD-1005?")
-    assert rows(owner_url, CALLS) == [("zai", "ok")]
+    assert rows(owner_url, CALLS) == [("google", "ok")]
 
 
 def test_an_order_the_model_invents_for_someone_else_is_not_found(server, owner_url):
@@ -278,4 +295,4 @@ def test_an_order_the_model_invents_for_someone_else_is_not_found(server, owner_
 
 
 def test_ready_names_the_models_that_have_a_key(server):
-    assert client.get("/ready").json()["models"] == ["glm-5.3-flash", "gemini-3.5-flash-lite"]
+    assert client.get("/ready").json()["models"] == ["gemini-3.5-flash-lite", "glm-4.7-flash"]

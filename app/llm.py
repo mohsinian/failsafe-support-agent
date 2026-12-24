@@ -1,10 +1,11 @@
 """The language models that read a message, tried one after the other.
 
-GLM first, then Gemini. A model's only job is to say what the customer wants, and
+Gemini first, then GLM. A model's only job is to say what the customer wants, and
 its answer is checked. Too slow, an error, cut short, blocked or not the shape we
-asked for: the next model is tried. Each gets one try, except that the last one
-is tried again if it says it is overloaded. When none is left, or the day's
-budget is spent, the caller falls back to keyword rules, which change nothing.
+asked for: the next model is tried. If none answers, a model that said it was
+overloaded is tried once more, as that comes back quickly. After that, or once
+the day's budget is spent, the caller falls back to keyword rules, which change
+nothing.
 
 Plain HTTP rather than the two SDKs: it is one request each, with no hidden
 retries to lengthen the wait.
@@ -31,6 +32,16 @@ log = logging.getLogger(__name__)
 
 # Room for the answer and for the thinking that both providers count as output.
 MAX_OUTPUT_TOKENS = 2000
+
+# USD per million tokens: input, cached input, output (the providers' price pages,
+# 24 December 2026). Gemini's free tier costs nothing, but its paid price is
+# recorded so the figures stay true. A model not listed is counted at the highest.
+PRICES = {
+    "gemini-3.5-flash-lite": (Decimal("0.30"), Decimal("0.03"), Decimal("2.50")),
+    "glm-5.3-flash": (Decimal("0.15"), Decimal("0.03"), Decimal("0.50")),
+    "glm-4.7-flash": (Decimal("0"), Decimal("0"), Decimal("0")),  # free
+}
+UNLISTED_PRICE = (Decimal("0.30"), Decimal("0.30"), Decimal("2.50"))
 
 
 class ModelFailed(Exception):
@@ -64,11 +75,15 @@ class Zai(Provider):
     """GLM, on Z.ai's general API. Never its coding endpoint, which is for coding tools only."""
 
     name = "zai"
-    # USD per million tokens: input, cached input, output (docs.z.ai, 24 December 2026).
-    prices = (Decimal("0.15"), Decimal("0.03"), Decimal("0.50"))
 
     def request(self, system: str, user: str) -> tuple[str, dict, dict]:
         """Where to post, the headers and the body."""
+        # GLM-5 models cannot stop thinking, and by default think as much as they
+        # can, so they are asked for little. Older ones can simply be told not to.
+        thinking = (
+            {"reasoning_effort": "low"} if self.model.startswith("glm-5")
+            else {"thinking": {"type": "disabled"}}
+        )
         return (
             f"{self.url}/chat/completions",
             {"Authorization": f"Bearer {self.key}"},
@@ -76,8 +91,7 @@ class Zai(Provider):
                 "model": self.model,
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                 "response_format": {"type": "json_object"},
-                # This model cannot stop thinking, and by default thinks as much as it can.
-                "reasoning_effort": "low",
+                **thinking,
                 "max_tokens": MAX_OUTPUT_TOKENS,
             },
         )
@@ -97,9 +111,6 @@ class Zai(Provider):
 
 class Gemini(Provider):
     name = "google"
-    # USD per million tokens (ai.google.dev, 24 December 2026). The free tier
-    # costs nothing, but the paid price is recorded so the figures stay true.
-    prices = (Decimal("0.30"), Decimal("0.03"), Decimal("2.50"))  # 3.5 Flash-Lite
 
     def request(self, system: str, user: str) -> tuple[str, dict, dict]:
         return (
@@ -133,12 +144,12 @@ class Gemini(Provider):
 def configured() -> list[Zai | Gemini]:
     """The models that have a key, in the order they are tried."""
     models = []
-    if settings.llm_api_key:
-        models.append(Zai(settings.llm_api_key, settings.llm_model, settings.llm_url,
-                          settings.llm_timeout_seconds))
-    if settings.llm_api_key_fallback:
-        models.append(Gemini(settings.llm_api_key_fallback, settings.llm_fallback_model,
-                             settings.llm_fallback_url, settings.llm_fallback_timeout_seconds))
+    if settings.gemini_api_key:
+        models.append(Gemini(settings.gemini_api_key, settings.gemini_model,
+                             settings.gemini_url, settings.gemini_timeout_seconds))
+    if settings.zai_api_key:
+        models.append(Zai(settings.zai_api_key, settings.zai_model,
+                          settings.zai_url, settings.zai_timeout_seconds))
     return models
 
 
@@ -196,7 +207,7 @@ def ask(model: Zai | Gemini, system: str, user: str) -> tuple[Understanding | No
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         result = "the answer was not what we asked for"
 
-    input_price, cached_price, output_price = model.prices
+    input_price, cached_price, output_price = PRICES.get(model.model, UNLISTED_PRICE)
     cost = (input_tokens - cached) * input_price + cached * cached_price + output_tokens * output_price
     latency_ms = round((time.monotonic() - started) * 1000)
     call = ModelCall(model.name, model.model, input_tokens, output_tokens, cost / 1_000_000,
@@ -237,16 +248,17 @@ class ModelChain:
         if spent_today() >= Decimal(str(settings.llm_daily_budget_usd)):
             raise ModelFailed("the daily model budget is used up")
         user = user_prompt(message, orders, policy_text, today_in_dhaka())
+        overloaded = []
         for model in self.models:
-            understanding = self._try(model, user)
-            # Behind the last model there are only the keyword rules, and
-            # "overloaded" comes back quickly: that one is worth a second try.
-            if not understanding and model is self.models[-1] and self.calls[-1].result.startswith("http 503"):
-                understanding = self._try(model, user)
-            if understanding:
-                self.name = model.model
-                language = reply_language(message, understanding.language)
-                return understanding.model_copy(update={"language": language})
+            if understanding := self._try(model, user):
+                return self._settled(model, message, understanding)
+            if self.calls[-1].result.startswith("http 503"):
+                overloaded.append(model)
+        # Only the keyword rules are left. "Overloaded" comes back quickly, so a
+        # model that said it is worth one more try.
+        for model in overloaded:
+            if understanding := self._try(model, user):
+                return self._settled(model, message, understanding)
         raise ModelFailed("no model gave a usable answer")
 
     def _try(self, model: Zai | Gemini, user: str) -> Understanding | None:
@@ -255,3 +267,7 @@ class ModelChain:
         if not understanding:
             log.warning("%s: %s", model.model, call.result)
         return understanding
+
+    def _settled(self, model: Zai | Gemini, message: str, understanding: Understanding) -> Understanding:
+        self.name = model.model
+        return understanding.model_copy(update={"language": reply_language(message, understanding.language)})

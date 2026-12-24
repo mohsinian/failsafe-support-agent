@@ -25,8 +25,8 @@ from tests.providers import ScriptedModels, ScriptedProvider
 def no_real_models():
     """A developer's .env may hold real keys. Tests must never use them."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(settings, "llm_api_key", "")
-        patch.setattr(settings, "llm_api_key_fallback", "")
+        patch.setattr(settings, "gemini_api_key", "")
+        patch.setattr(settings, "zai_api_key", "")
         yield
 
 
@@ -134,9 +134,8 @@ def model_server(monkeypatch):
     """The real model code, pointed at a stand-in for both APIs."""
     fake = ScriptedModels()
     for name, value in {
-        "llm_api_key": "test-key", "llm_url": fake.url, "llm_timeout_seconds": 0.5,
-        "llm_api_key_fallback": "test-key", "llm_fallback_url": fake.url,
-        "llm_fallback_timeout_seconds": 0.5,
+        "gemini_api_key": "test-key", "gemini_url": fake.url, "gemini_timeout_seconds": 0.5,
+        "zai_api_key": "test-key", "zai_url": fake.url, "zai_timeout_seconds": 0.5,
     }.items():
         monkeypatch.setattr(settings, name, value)
     yield fake

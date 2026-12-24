@@ -314,11 +314,11 @@ def main() -> None:
     parser.add_argument("--verbose", action="store_true", help="show every message and reply")
     options = parser.parse_args()
     if options.only == "zai":
-        settings.llm_api_key_fallback = ""
+        settings.gemini_api_key = ""
     if options.only == "google":
-        settings.llm_api_key = ""
-    if not (settings.llm_api_key or settings.llm_api_key_fallback):
-        raise SystemExit("set LLM_API_KEY or LLM_API_KEY_FALLBACK: this suite needs a real model")
+        settings.zai_api_key = ""
+    if not (settings.gemini_api_key or settings.zai_api_key):
+        raise SystemExit("set GEMINI_API_KEY or ZAI_API_KEY: this suite needs a real model")
     sys.stdout.reconfigure(encoding="utf-8")
 
     server = os.environ.get("TEST_DATABASE_URL") or settings.database_url
