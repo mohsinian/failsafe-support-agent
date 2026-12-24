@@ -44,6 +44,10 @@
   .nowrap { white-space: nowrap; }
   blockquote { margin: .25rem 0 .75rem; padding: .2rem .8rem; border-left: 3px solid var(--line); white-space: pre-wrap; }
   form { margin: 0; }
+  .photo { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-start; margin: .5rem 0 0; }
+  .photo img { display: block; width: 7rem; height: 7rem; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+  .photo figcaption { flex: 1 1 12rem; font-size: .85rem; }
+  .warn { color: var(--danger); }
   .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
   td .actions { flex-wrap: nowrap; }  /* Approve and Reject side by side */
   input, select, button { font: inherit; }

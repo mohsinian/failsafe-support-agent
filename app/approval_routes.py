@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
@@ -31,6 +31,7 @@ PAGE_HEADERS = {"X-Frame-Options": "DENY", "Cache-Control": "no-store"}
 
 class DecisionBody(BaseModel):
     decision: Decision
+    without_photo: bool = False  # approve although the policy's photo has not arrived
 
 
 def _already(refund: dict) -> str:
@@ -45,7 +46,12 @@ def list_refunds(state: State = "pending_approval", approver: Approver = Depends
 
 @router.post("/api/refunds/{refund_id}/decision")
 def decide(refund_id: int, body: DecisionBody, approver: Approver = Depends(current_approver)):
-    result, refund = refunds.decide(refund_id, body.decision, approver.name, approver.brands)
+    result, refund = refunds.decide(
+        refund_id, body.decision, approver.name, approver.brands, body.without_photo
+    )
+    if result == "no_photo":
+        raise HTTPException(409, f"Refund {refund_id} is for a damaged item and no photo has arrived. "
+                                 "To approve it anyway, send without_photo: true.")
     if result == "not_found":
         raise HTTPException(404, "No such refund")
     if result == "conflict":
@@ -72,11 +78,23 @@ def approvals_form(
     refund_id: int,
     decision: Decision = Form(),
     csrf: str = Form(),
+    without_photo: bool = Form(False),
     approver: Approver = Depends(current_approver),
 ):
     if not hmac.compare_digest(csrf.encode(), approver.csrf_token.encode()):
         raise HTTPException(403, "This form has expired. Open the page again.")
-    result, refund = refunds.decide(refund_id, decision, approver.name, approver.brands)
-    message = {"done": "saved", "conflict": "already", "not_found": "missing"}[result]
+    result, refund = refunds.decide(refund_id, decision, approver.name, approver.brands, without_photo)
+    message = {"done": "saved", "conflict": "already", "not_found": "missing", "no_photo": "no_photo"}[result]
     # A redirect, so reloading the page does not send the form again.
     return RedirectResponse(f"/approvals?message={message}", status_code=303)
+
+
+@router.get("/photos/{photo_id}")
+def photo(photo_id: int, approver: Approver = Depends(current_approver)):
+    """A customer's photo, for an approver of that brand."""
+    picture = refunds.picture(photo_id, approver.brands)
+    if picture is None:
+        raise HTTPException(404, "No such photo")
+    # Shown as a picture and as nothing else.
+    headers = {**PAGE_HEADERS, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'"}
+    return Response(picture, media_type="image/jpeg", headers=headers)

@@ -28,7 +28,10 @@ def test_a_refunds_history_names_each_actor_in_order(model, owner_url, provider)
     send(model, owner_url)
     with psycopg.connect(owner_url) as conn:
         (refund,) = conn.execute("SELECT id FROM refunds").fetchone()
-    assert decide(refund, "approve").status_code == 200
+    # No photo was sent, which Aurora's policy asks for, so the approver must say so.
+    assert decide(refund, "approve").status_code == 409
+    approval = {"decision": "approve", "without_photo": True}
+    assert client.post(f"/api/refunds/{refund}/decision", json=approval, auth=NADIA).status_code == 200
     worker.process_one()
 
     trail = client.get(f"/api/refunds/{refund}/audit", auth=NADIA).json()

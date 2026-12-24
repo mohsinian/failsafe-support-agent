@@ -102,42 +102,61 @@ def unfinished() -> dict[str, int]:
 # People
 
 
-def decide(refund_id: int, decision: str, who: str, brands: list[str]) -> tuple[str, dict | None]:
-    """("done", refund), ("conflict", refund as it is) or ("not_found", None).
+def decide(
+    refund_id: int, decision: str, who: str, brands: list[str], without_photo: bool = False
+) -> tuple[str, dict | None]:
+    """("done", refund), ("no_photo", refund), ("conflict", refund as it is) or ("not_found", None).
 
     The UPDATE only matches while the refund is still waiting. Of two approvers
     who click together, the database lets one change the row; the other's
     UPDATE then matches nothing and they are told who was first.
+
+    A refund that needs a photo is only approved once one has arrived, unless the
+    approver says to approve without it. That is checked in the same UPDATE.
     """
     before, after = DECISIONS[decision]
+    photo_not_required = decision != "approve" or without_photo
     with ops_session() as conn:
         refund = conn.execute(
             """
             UPDATE refunds SET state = %s, decided_by = %s, decided_at = now(),
                    next_attempt_at = NULL, lease_until = NULL
             WHERE id = %s AND tenant = ANY(%s) AND state = %s
+              AND (%s OR NOT needs_photo OR EXISTS (
+                  SELECT 1 FROM photos p
+                  WHERE p.tenant = refunds.tenant AND p.order_id = refunds.order_id))
             RETURNING *
             """,
-            (after, who, refund_id, brands, before),
+            (after, who, refund_id, brands, before, photo_not_required),
         ).fetchone()
         if refund:
-            audit(conn, refund, who, after, {"decision": decision, "amount_bdt": refund["amount_bdt"]})
+            inputs = {"decision": decision, "amount_bdt": refund["amount_bdt"]}
+            if decision == "approve":
+                # What the approver had in front of them.
+                inputs["photos"] = conn.execute(
+                    "SELECT count(*) AS n FROM photos WHERE tenant = %s AND order_id = %s",
+                    (refund["tenant"], refund["order_id"]),
+                ).fetchone()["n"]
+            audit(conn, refund, who, after, inputs)
             return "done", refund
         # Another brand's refund reads like one that does not exist.
         refund = conn.execute(
             "SELECT * FROM refunds WHERE id = %s AND tenant = ANY(%s)", (refund_id, brands)
         ).fetchone()
-    return ("conflict", refund) if refund else ("not_found", None)
+    if not refund:
+        return "not_found", None
+    # Still waiting, so only the missing photo can have stopped it.
+    return ("no_photo" if refund["state"] == before else "conflict"), refund
 
 
 def list_refunds(brands: list[str], states: list[str], limit: int = 200) -> list[dict]:
     """Newest first, with the facts about the order that an approver needs."""
     with ops_session() as conn:
-        return conn.execute(
+        refunds = conn.execute(
             """
             SELECT r.id, r.tenant, r.order_id, r.amount_bdt, r.state, r.reason, r.note,
                    r.attempts, r.decided_by, r.decided_at, r.provider_refund_id,
-                   r.policy_version, r.created_at,
+                   r.policy_version, r.created_at, r.needs_photo,
                    o.item, o.status AS order_status, o.payment, o.phone
             FROM refunds r JOIN orders o USING (tenant, order_id)
             WHERE r.tenant = ANY(%s) AND r.state = ANY(%s)
@@ -146,3 +165,27 @@ def list_refunds(brands: list[str], states: list[str], limit: int = 200) -> list
             """,
             (brands, states, limit),
         ).fetchall()
+        photos = conn.execute(
+            # seen_before: the very same file was also sent for another order of this brand.
+            """
+            SELECT p.id, p.tenant, p.order_id, p.verdict, p.checked_by, p.created_at,
+                   EXISTS (SELECT 1 FROM photos q WHERE q.tenant = p.tenant
+                           AND q.sha256 = p.sha256 AND q.order_id <> p.order_id) AS seen_before
+            FROM photos p WHERE p.tenant = ANY(%s) AND p.order_id = ANY(%s)
+            ORDER BY p.id DESC
+            """,
+            (brands, [refund["order_id"] for refund in refunds]),
+        ).fetchall()
+    for refund in refunds:
+        order = (refund["tenant"], refund["order_id"])
+        refund["photos"] = [photo for photo in photos if (photo["tenant"], photo["order_id"]) == order]
+    return refunds
+
+
+def picture(photo_id: int, brands: list[str]) -> bytes | None:
+    """The JPEG. None both for another brand's photo and for one that does not exist."""
+    with ops_session() as conn:
+        row = conn.execute(
+            "SELECT picture FROM photos WHERE id = %s AND tenant = ANY(%s)", (photo_id, brands)
+        ).fetchone()
+    return row["picture"] if row else None

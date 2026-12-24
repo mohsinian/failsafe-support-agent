@@ -43,11 +43,16 @@ def message_trail(tenant: str, event_id: str, refund_id: int | None = None) -> d
             "SELECT at, provider, model, result, input_tokens, output_tokens, cost_usd, latency_ms "
             "FROM llm_calls WHERE tenant = %s AND event_id = %s ORDER BY id", key
         ).fetchall()
+        photo = conn.execute("SELECT id FROM photos WHERE tenant = %s AND event_id = %s", key).fetchone()
     if not (message or entries or refunds):
         return None
-    if message and not message["text"]:
-        # A voice message: what was heard is in the agent's entry.
-        message["heard"] = next((e["inputs"]["heard"] for e in entries if "heard" in e["inputs"]), None)
+    if message:
+        # What was heard in a voice message, or sent as a photo, is in the agent's entry.
+        recorded = {name: value for entry in entries for name, value in entry["inputs"].items()}
+        message["voice"] = "recording" in recorded
+        message["heard"] = recorded.get("heard")
+        message["sent_photo"] = "photo" in recorded
+        message["photo_id"] = photo["id"] if photo else None
     return {"message": message, "refunds": refunds, "entries": entries, "model_calls": calls}
 
 

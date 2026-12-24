@@ -6,16 +6,37 @@
 {% block content %}
 {% if message == "saved" %}<p class="message" role="status">Your decision was saved.</p>
 {% elif message == "already" %}<p class="message" role="status">Someone else had already decided that refund. Nothing was changed.</p>
-{% elif message == "missing" %}<p class="message" role="status">That refund does not exist.</p>{% endif %}
+{% elif message == "missing" %}<p class="message" role="status">That refund does not exist.</p>
+{% elif message == "no_photo" %}<p class="message" role="status">No photo has arrived for that refund. Nothing was changed.</p>{% endif %}
 
 {% macro money(amount) %}BDT {{ "{:,}".format(amount) }}{% endmacro %}
 
-{% macro button(refund, decision, label, style, question) %}
+{% macro button(refund, decision, label, style, question, without_photo=false) %}
 <form method="post" action="/approvals/{{ refund.id }}" data-confirm="{{ question }}">
   <input type="hidden" name="csrf" value="{{ approver.csrf_token }}">
   <input type="hidden" name="decision" value="{{ decision }}">
+  {% if without_photo %}<input type="hidden" name="without_photo" value="true">{% endif %}
   <button type="submit" class="{{ style }}">{{ label }}</button>
 </form>
+{% endmacro %}
+
+{# What the photo check saw is advice. It is written by a model, so it is shown as text only. #}
+{% macro photos(refund) %}
+{% for photo in refund.photos %}
+<figure class="photo">
+  <a href="/photos/{{ photo.id }}" target="_blank" rel="noopener"><img src="/photos/{{ photo.id }}" alt="Customer's photo for order {{ refund.order_id }}" loading="lazy"></a>
+  <figcaption>
+    {% if photo.verdict %}
+    Photo check: item <strong>{{ photo.verdict.shows_item }}</strong>, damage <strong>{{ photo.verdict.damage.replace("_", " ") }}</strong>.<br>
+    <span class="muted">{{ photo.verdict.seen }}</span>
+    {% if photo.verdict.concern %}<br><span class="warn">Check: {{ photo.verdict.concern }}</span>{% endif %}
+    {% else %}<span class="muted">Not checked by a model. Please look at it.</span>{% endif %}
+    {% if photo.seen_before %}<br><span class="warn">The same file was also sent for another order.</span>{% endif %}
+  </figcaption>
+</figure>
+{% else %}
+{% if refund.needs_photo %}<div class="warn">No photo yet. The policy asks for one.</div>{% endif %}
+{% endfor %}
 {% endmacro %}
 
 {% macro history(refund) %}<a href="/audit?refund_id={{ refund.id }}" title="History">#{{ refund.id }}</a>{% endmacro %}
@@ -36,10 +57,15 @@
   {% for refund in waiting %}
   <tr>
     {{ order_cells(refund) }}
-    <td data-label="Why it is here" class="wrap">{{ refund.reason }}</td>
+    <td data-label="Why it is here" class="wrap">{{ refund.reason }}{{ photos(refund) }}</td>
     <td data-label="Decision"><div class="actions">
-      {{ button(refund, "approve", "Approve", "primary",
-                "Approve BDT {:,} for order {}? The payment is then sent and cannot be undone.".format(refund.amount_bdt, refund.order_id)) }}
+      {% set question = "Approve BDT {:,} for order {}? The payment is then sent and cannot be undone.".format(refund.amount_bdt, refund.order_id) %}
+      {% if refund.needs_photo and not refund.photos %}
+      {{ button(refund, "approve", "Approve without photo", "",
+                "No photo has arrived, although the policy asks for one. " ~ question, without_photo=true) }}
+      {% else %}
+      {{ button(refund, "approve", "Approve", "primary", question) }}
+      {% endif %}
       {{ button(refund, "reject", "Reject", "danger",
                 "Reject the refund for order {}? This cannot be undone.".format(refund.order_id)) }}
     </div></td>
