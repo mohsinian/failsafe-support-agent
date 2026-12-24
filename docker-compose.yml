@@ -31,6 +31,9 @@ services:
       PAYMENTS_URL: http://mock:9000
       # A sign-in for this throwaway local stack only: user "reviewer".
       APPROVERS: reviewer:local-demo-token-change-me:aurora,bytekart,greenleaf:admin
+      # Taken from your shell or .env if set. Without them, keyword rules answer.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ZAI_API_KEY: ${ZAI_API_KEY:-}
     ports: ["8000:8000"]
     depends_on:
       db:

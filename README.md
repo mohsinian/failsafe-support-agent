@@ -2,59 +2,91 @@
 
 A customer support agent for a retail group with three brands. It answers order messages in Bangla, English and Banglish, and is built to stay correct when things go wrong: duplicate messages, payment timeouts, restarts and prompt injection.
 
-**Status: in progress.** The orders export is cleaned, [reported on](docs/orders-cleaning-report.md) and loaded into Postgres, where one customer cannot read another's rows. The brands' policies are stored as versions with a start date.
+`POST /webhook` handles a message: it looks up, cancels, changes an address, opens a refund request or hands over, and never acts twice on a redelivery. Approved refunds are paid through the client's mock by background workers, people approve them on a page or an API, and every reply and refund can be traced. A language model reads each message, with a second one as fallback; without either, keyword rules only look orders up or hand over.
 
-`POST /webhook` handles a message: it looks up, cancels, changes an address, opens a refund request or hands over, and never acts twice on a redelivery. Approved refunds are paid through the client's mock by background workers, and people approve them on a page or an API. A language model reads each message, with a second one as fallback; without either, keyword rules only look orders up or hand over.
+The principle: **the model only understands; code decides and acts; the database enforces.**
 
-## Run it locally
+## Documents
 
-Needs Python 3.11. Commands are PowerShell, run from the repo root.
+| Document | What it holds |
+|---|---|
+| [Evaluation report](docs/evaluation-report.md) | Pass rate, cost and time per message, what still fails |
+| [Load test report](docs/load-test-report.md) | 50 messages at once, duplicates, two approvers |
+| [Orders cleaning report](docs/orders-cleaning-report.md) | What was fixed, rejected or could not be decided |
+| [Postmortem](docs/postmortem.md) | The refunds paid twice on 18 December |
+| [Architecture](docs/architecture.md) | 200 brands, 1 million messages a day |
+| [Code review](docs/code-review.md) | The review of `pr/refund.py` |
+| [Team plan](docs/team-plan.md) and [client message](docs/client-message.md) | The next two weeks |
+| [AI usage](docs/ai-usage-log.md) | The AI tools used, and where they were wrong |
+
+## Run it in a few minutes, with Docker
+
+```powershell
+docker compose up --build
+```
+
+This starts the app on port 8000, the payment mock on 9000 and Postgres, with an approver `reviewer` / `local-demo-token-change-me`. For real understanding, set `GEMINI_API_KEY` (a free key from Google AI Studio is enough) in `.env` first; without a key, keyword rules answer.
+
+Then send the sample messages (needs Python with `pip install httpx2`):
+
+```powershell
+python scripts\send_events.py
+```
+
+Open `http://localhost:8000/approvals` to approve the refunds they opened, and follow a refund's number to see its history.
+
+## Run it without Docker
+
+Needs Python 3.11 and a Postgres database (a free Neon project works). Commands are PowerShell, run from the repo root.
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
-.venv\Scripts\python -m pytest
 ```
 
-Then start the app and the payment mock in two terminals:
+Copy `.env.example` to `.env`, set `DATABASE_URL`, `APPROVERS` and a model key, and set the database up once (running it again changes nothing):
 
 ```powershell
-.venv\Scripts\python -m uvicorn app.main:app --reload
+.venv\Scripts\python -m app.setup_db
+```
+
+Start the app and the payment mock in two terminals:
+
+```powershell
+.venv\Scripts\python -m uvicorn app.main:app
 ```
 
 ```powershell
 .venv\Scripts\python assignment\fde-data-pack\mock_payments.py
 ```
 
+Use a development database, never the live one: a running app pays whatever refunds are approved in its database, through whatever `PAYMENTS_URL` points at.
+
 | URL | What it tells you |
 |---|---|
-| `http://localhost:8000/health` | The app is running |
-| `http://localhost:8000/ready` | The app can reach its database (503 if none is configured) |
+| `http://localhost:8000/health` | The app is running, and which commit |
+| `http://localhost:8000/ready` | The database, the payment provider and the models with a key |
 | `http://localhost:9000/refunds` | Refunds the mock has recorded |
 
-To rebuild the orders cleaning report: `.venv\Scripts\python -m app.orders_report`.
-
-To use a database, copy `.env.example` to `.env`, set `DATABASE_URL`, and set the database up once (running it again changes nothing):
+## Test it
 
 ```powershell
-.venv\Scripts\python -m app.setup_db
+.venv\Scripts\python -m pytest
 ```
 
-Use a development database for this, never the live one: a running app pays whatever refunds are approved in its database, through whatever `PAYMENTS_URL` points at.
+The database tests need Postgres: with `TEST_DATABASE_URL` or `DATABASE_URL` set they create a database of their own and drop it afterwards, and with neither they are skipped. Against a distant database the whole suite takes about 12 minutes; in CI it takes under one.
 
-The database tests need Postgres. With `TEST_DATABASE_URL` or `DATABASE_URL` set, they create a database of their own and drop it afterwards. With neither, they are skipped. The crash test works the same way. It kills the app in the middle of paying 60 refunds, three times, and checks that none is paid twice or left unfinished:
+The crash test kills the app in the middle of paying 60 refunds, three times, and checks that none is paid twice or left unfinished:
 
 ```powershell
 .venv\Scripts\python scripts\crash_test.py
 ```
 
-The load test sends 200 messages, 50 at once with duplicates, then has two approvers decide every refund together, and checks that nothing happened twice ([results](docs/load-test-report.md)):
+The load test sends 200 messages, 50 at once with duplicates, then has two approvers decide every refund together:
 
 ```powershell
 .venv\Scripts\python scripts\load_test.py
 ```
-
-With Docker instead, `docker compose up --build` starts the app, the mock and Postgres, with an approver `reviewer` / `local-demo-token-change-me`.
 
 ## Send a message
 
@@ -118,13 +150,24 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 
 `POST /api/policies` with `{"tenant": "bytekart", "effective_from": "2026-12-31", "text": "...", "rules": {"cancel": {"prepaid": {"allow": ["placed"]}}}}`. `GET /api/policies?tenant=bytekart` lists the versions and the one in force.
 
+## Assumptions
+
+- The chat channel proves `tenant` and `from`. The webhook is open for review; production would check a signature.
+- `seq` increases for each customer of each brand.
+- In the export, slashed dates are day first. A missing status or total is left unknown and goes to a person.
+- One refund per order, for the order's own total. No partial refunds.
+- Where a brand's policy is silent, a person decides.
+- A refund needs no approval only after the service's own cancellation of a prepaid order of at most BDT 2,000.
+- Policy start dates are Bangladesh time.
+- The payment provider remembers idempotency keys while it runs.
+
 ## Layout
 
 | Path | Contents |
 |---|---|
 | `app/` | The service (FastAPI) |
 | `tests/` | Automated tests |
-| `scripts/` | The kill-and-restart test, the load test and the real-model evaluation |
+| `scripts/` | The sample sender, the kill-and-restart test, the load test and the real-model evaluation |
 | `docs/` | Reports and written documents |
 | `assignment/fde-data-pack/` | The client's data, byte-for-byte as received. All names and numbers are invented. |
 | `Dockerfile`, `docker-compose.yml` | One image; app, mock and database |

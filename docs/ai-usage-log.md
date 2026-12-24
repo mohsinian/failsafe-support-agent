@@ -2,7 +2,7 @@
 
 The submission must say which AI coding tools were used and where they were wrong. Append an entry whenever a suggestion is wrong or gets corrected.
 
-**Tools used:** Claude Code (Anthropic), for planning and the project scaffold.
+**Tools used:** Claude Code (Anthropic), for planning, code, tests and drafts of the documents, run under the owner's direction. For the two web pages it took ideas from Emil Kowalski's published design skills. The models inside the product (GLM and Gemini) are not coding tools.
 
 ## Where the AI was wrong
 
