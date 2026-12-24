@@ -113,7 +113,7 @@ def _act(
         else:
             answer = understanding.policy_answer
 
-    _apply(session, decision, event.event_id, version)
+    refund_id = _apply(session, decision, event.event_id, version)
 
     order, refund_state = None, None
     if decision.order_id:
@@ -139,21 +139,26 @@ def _act(
         "handover_reason": decision.handover_reason,
         "refund_reason": decision.refund.reason if decision.refund else None,
     }
-    session.audit(event.event_id, decision.action, decision.status, inputs, version)
+    session.audit(event.event_id, decision.action, decision.status, inputs, version, refund_id)
     session.finish_event(event.event_id, response)
     session.record_seq(event.seq)
     return response
 
 
-def _apply(session: CustomerSession, decision: Decision, event_id: str, version: int | None) -> None:
+def _apply(
+    session: CustomerSession, decision: Decision, event_id: str, version: int | None
+) -> int | None:
+    """Make the decision's changes. Returns the number of a refund it created."""
+    refund_id = None
     # Cancel before refund: an automatic refund is only allowed on an order we cancelled.
     if decision.cancel_order:
         session.cancel_order(decision.order_id, event_id)
     if decision.new_address:
         session.set_address(decision.order_id, decision.new_address)
     if refund := decision.refund:
-        session.add_refund(
+        refund_id = session.add_refund(
             decision.order_id, refund.amount_bdt, refund.state, refund.reason, version, event_id
         )
     if decision.handover_reason:
         session.add_handover(event_id, decision.handover_reason)
+    return refund_id

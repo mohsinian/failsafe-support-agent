@@ -1,15 +1,19 @@
-"""Database roles and the connection pool.
+"""Database roles and the connection pools.
 
 `DATABASE_URL` belongs to the owner of the database. Only app/setup_db.py uses
-it as it is. The running app logs in as a restricted role, so row-level security
-applies to everything it does.
+it as it is. The running app logs in as one of two restricted roles, so
+row-level security applies to everything it does.
 """
 
 import base64
 import hashlib
 import hmac
+from collections.abc import Iterator
+from contextlib import contextmanager
 
+from psycopg import Connection
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from app.config import settings
@@ -18,7 +22,9 @@ CUSTOMER_ROLE = "agent_customer"  # handles one customer's message
 OPS_ROLE = "agent_ops"  # approvals, refund workers, admin
 
 # Opened when the app starts, not on import, so tests can run without a database.
+# One pool per role: code handling a message cannot pick up the wider role by accident.
 customer_pool: ConnectionPool | None = None
+ops_pool: ConnectionPool | None = None
 
 
 def role_password(owner_url: str, role: str) -> str:
@@ -39,25 +45,41 @@ def role_url(owner_url: str, role: str) -> str:
     return make_conninfo(owner_url, user=role, password=role_password(owner_url, role))
 
 
+def _pool(role: str, **connection_options) -> ConnectionPool:
+    return ConnectionPool(
+        role_url(settings.database_url, role),
+        min_size=1,
+        max_size=10,
+        timeout=10,  # seconds to wait for a free connection before giving up
+        open=True,
+        kwargs=connection_options,
+        # A hosted database can drop idle connections, so test each one before use.
+        check=ConnectionPool.check_connection,
+    )
+
+
 def open_pool() -> None:
-    global customer_pool
+    global customer_pool, ops_pool
     if settings.database_url:
-        customer_pool = ConnectionPool(
-            role_url(settings.database_url, CUSTOMER_ROLE),
-            min_size=1,
-            max_size=10,
-            timeout=10,  # seconds to wait for a free connection before giving up
-            open=True,
-            # A hosted database can drop idle connections, so test each one before use.
-            check=ConnectionPool.check_connection,
-        )
+        customer_pool = _pool(CUSTOMER_ROLE)
+        ops_pool = _pool(OPS_ROLE, row_factory=dict_row)  # rows come back as dicts
 
 
 def close_pool() -> None:
-    global customer_pool
-    if customer_pool is not None:
-        customer_pool.close()
-        customer_pool = None
+    global customer_pool, ops_pool
+    for pool in (customer_pool, ops_pool):
+        if pool is not None:
+            pool.close()
+    customer_pool = ops_pool = None
+
+
+@contextmanager
+def ops_session() -> Iterator[Connection]:
+    """One transaction as the operations role. Commits at the end; rolls back on an error."""
+    if ops_pool is None:
+        raise RuntimeError("No database is configured")
+    with ops_pool.connection() as conn, conn.transaction():
+        yield conn
 
 
 def database_status() -> str:

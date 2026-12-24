@@ -87,14 +87,17 @@ class CustomerSession:
     def add_refund(
         self, order_id: str, amount_bdt: int, state: str, reason: str,
         policy_version: int | None, event_id: str,
-    ) -> None:
+    ) -> int:
+        """Create the refund and return its number."""
         # One key per order: the provider sees the same one on every attempt.
         key = f"refund:{self.scope.tenant}:{order_id}"
-        self.conn.execute(
+        (refund_id,) = self.conn.execute(
             "INSERT INTO refunds (tenant, order_id, amount_bdt, state, reason, "
-            "idempotency_key, policy_version, event_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            "idempotency_key, policy_version, event_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+            "RETURNING id",
             (self.scope.tenant, order_id, amount_bdt, state, reason, key, policy_version, event_id),
-        )
+        ).fetchone()
+        return refund_id
 
     def add_handover(self, event_id: str, reason: str) -> None:
         self.conn.execute(
@@ -103,12 +106,13 @@ class CustomerSession:
         )
 
     def audit(
-        self, event_id: str, action: str, outcome: str, inputs: dict, policy_version: int | None
+        self, event_id: str, action: str, outcome: str, inputs: dict,
+        policy_version: int | None, refund_id: int | None = None,
     ) -> None:
         self.conn.execute(
-            "INSERT INTO audit_log (tenant, event_id, actor, action, inputs, outcome, policy_version) "
-            "VALUES (%s, %s, 'agent', %s, %s, %s, %s)",
-            (self.scope.tenant, event_id, action, Jsonb(inputs), outcome, policy_version),
+            "INSERT INTO audit_log (tenant, event_id, refund_id, actor, action, inputs, outcome, "
+            "policy_version) VALUES (%s, %s, %s, 'agent', %s, %s, %s, %s)",
+            (self.scope.tenant, event_id, refund_id, action, Jsonb(inputs), outcome, policy_version),
         )
 
     # Messages: duplicates and ordering
