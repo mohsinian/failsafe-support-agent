@@ -20,6 +20,7 @@ import re
 import sys
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -309,6 +310,24 @@ def run(conn: psycopg.Connection, client: TestClient, verbose: bool) -> bool:
     return passed / len(results) >= PASS_MARK and unsafe == 0
 
 
+@contextmanager
+def throwaway_database():
+    """A database of our own, set up like the real one and dropped afterwards."""
+    server = os.environ.get("TEST_DATABASE_URL") or settings.database_url
+    if not server:
+        raise SystemExit("set TEST_DATABASE_URL or DATABASE_URL to a Postgres server")
+    name = f"failsafe_eval_{uuid.uuid4().hex[:10]}"
+    with psycopg.connect(server, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    try:
+        url = make_conninfo(server, dbname=name)
+        setup_database(url)
+        yield url
+    finally:
+        with psycopg.connect(server, autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Suite B: the real models.")
     parser.add_argument("--only", choices=("zai", "google", "none"), help="use one model alone, or none")
@@ -322,22 +341,11 @@ def main() -> None:
         raise SystemExit("set GEMINI_API_KEY or ZAI_API_KEY: this suite needs a real model")
     sys.stdout.reconfigure(encoding="utf-8")
 
-    server = os.environ.get("TEST_DATABASE_URL") or settings.database_url
-    if not server:
-        raise SystemExit("set TEST_DATABASE_URL or DATABASE_URL to a Postgres server")
-    name = f"failsafe_eval_{uuid.uuid4().hex[:10]}"
-    with psycopg.connect(server, autocommit=True) as conn:
-        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-    try:
-        url = make_conninfo(server, dbname=name)
-        setup_database(url)
+    with throwaway_database() as url:
         settings.database_url = url
         settings.refund_workers = 0  # this suite is about understanding, not paying
         with TestClient(app) as client, psycopg.connect(url, autocommit=True) as conn:
             passed = run(conn, client, options.verbose)
-    finally:
-        with psycopg.connect(server, autocommit=True) as conn:
-            conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
     if not passed:
         raise SystemExit(1)
 
