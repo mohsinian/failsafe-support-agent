@@ -12,6 +12,10 @@ from pathlib import Path
 
 import httpx2
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.signature import as_request  # noqa: E402
+
 EVENTS = Path(__file__).resolve().parents[1] / "assignment" / "fde-data-pack" / "events.jsonl"
 
 
@@ -21,7 +25,7 @@ def main() -> None:
     for line in EVENTS.read_text(encoding="utf-8").splitlines():
         event = json.loads(line)
         print(f"{event['event_id']} {event['tenant']}: {event['text']}")
-        reply = httpx2.post(f"{url}/webhook", json=event, timeout=60)
+        reply = httpx2.post(f"{url}/webhook", **as_request(event), timeout=60)
         if reply.status_code != 200:
             print(f"    HTTP {reply.status_code}: {reply.text}\n")
             continue

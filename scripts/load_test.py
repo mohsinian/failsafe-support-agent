@@ -80,7 +80,7 @@ def make_events(database_url: str) -> list[dict]:
 def start_app(database_url: str, mock_url: str, model_url: str) -> tuple[subprocess.Popen, str]:
     port = free_port()
     env = os.environ | {
-        "DATABASE_URL": database_url, "PAYMENTS_URL": mock_url, "APPROVERS": "",
+        "DATABASE_URL": database_url, "PAYMENTS_URL": mock_url, "APPROVERS": "", "WEBHOOK_SECRET": "",
         "ZAI_API_KEY": "stand-in", "ZAI_URL": model_url, "ZAI_MODEL": "glm-5.3-flash",
         "GEMINI_API_KEY": "",  # never a real model, whatever .env holds
         "REFUND_WORKERS": "4", "REFUND_POLL_SECONDS": "0.2", "REFUND_RETRY_BASE_SECONDS": "0.2",

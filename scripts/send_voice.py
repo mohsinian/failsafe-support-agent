@@ -20,6 +20,8 @@ import httpx2
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.signature import as_request  # noqa: E402
+
 TYPES = {
     ".ogg": "audio/ogg", ".opus": "audio/opus", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
     ".mp4": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav", ".webm": "audio/webm",
@@ -48,7 +50,7 @@ def send(path: Path, url: str, tenant: str, sender: str, seq: int) -> None:
         "audio": {"mime_type": TYPES[path.suffix.lower()],
                   "data": base64.b64encode(path.read_bytes()).decode()},
     }
-    reply = httpx2.post(f"{url.rstrip('/')}/webhook", json=event, timeout=90)
+    reply = httpx2.post(f"{url.rstrip('/')}/webhook", **as_request(event), timeout=90)
     if reply.status_code != 200:
         sys.exit(f"HTTP {reply.status_code}: {reply.text[:300]}")
     body = reply.json()

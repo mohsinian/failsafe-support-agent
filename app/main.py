@@ -21,6 +21,7 @@ from app.config import settings
 from app.limits import BodyLimit
 from app.pipeline import handle_event
 from app.schemas import Event
+from app.signature import from_the_channel
 from app.understanding import KeywordRules, Understander
 
 # The default is 40 threads, fewer than the 50 messages we must handle at once.
@@ -109,7 +110,7 @@ def ready():
     }
 
 
-@app.post("/webhook")
+@app.post("/webhook", dependencies=[Depends(from_the_channel)])
 def webhook(
     event: Event,
     understander: Understander = Depends(get_understander),

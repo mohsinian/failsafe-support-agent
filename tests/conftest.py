@@ -23,11 +23,13 @@ from tests.providers import ScriptedModels, ScriptedProvider
 
 @pytest.fixture(scope="session", autouse=True)
 def no_real_models():
-    """A developer's .env may hold real keys. Tests must never use them."""
+    """A developer's .env may hold real keys or a webhook secret. Tests must
+    never use the keys, and must not depend on the secret."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(settings, "gemini_api_key", "")
         patch.setattr(settings, "zai_api_key", "")
         patch.setattr(settings, "elevenlabs_api_key", "")
+        patch.setattr(settings, "webhook_secret", "")
         yield
 
 

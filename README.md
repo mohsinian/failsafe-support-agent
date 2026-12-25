@@ -99,6 +99,27 @@ curl.exe -H "Content-Type: application/json" -d '@message.json' http://localhost
 
 `message.json` holds one line of `assignment/fde-data-pack/events.jsonl`. The same `event_id` sent again returns the stored reply with `"duplicate": true`.
 
+## Signed messages
+
+The webhook believes the brand and phone number written in a request. With `WEBHOOK_SECRET` set, it takes only requests signed with that secret, and answers 401 to anything else before looking at it. It is off by default, so that requests in the brief's format work as they are.
+
+The sender adds one header, an HMAC-SHA256 of the exact bytes of the body, in the format WhatsApp webhooks use:
+
+```
+X-Hub-Signature-256: sha256=<64 hex characters>
+```
+
+`send_events.py`, `send_voice.py` and `send_photo.py` (in `scripts`) sign by themselves when `WEBHOOK_SECRET` is set where they run. By hand, from PowerShell:
+
+```powershell
+$body = [IO.File]::ReadAllBytes("$PWD\message.json")
+$hmac = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($env:WEBHOOK_SECRET))
+$signature = "sha256=" + [BitConverter]::ToString($hmac.ComputeHash($body)).Replace("-", "").ToLower()
+curl.exe -H "Content-Type: application/json" -H "X-Hub-Signature-256: $signature" --data-binary "@message.json" http://localhost:8000/webhook
+```
+
+There is one secret for all three brands; with real channels each brand would have its own. A copy of a signed request does nothing more, because its `event_id` is already stored.
+
 ## Send a voice message
 
 A spoken message carries `audio` in place of `text`:
@@ -163,7 +184,7 @@ Before anything looks at it, the picture is made into a new JPEG no larger than 
 | Files being handled at once | 6; the others wait up to 20 s | 503, safe to send again |
 | Model spend, all brands together | USD 1 a day (`LLM_DAILY_BUDGET_USD`) | keyword rules until midnight |
 
-A refused request is not repeated back in the answer. **What these do not stop:** the webhook has no signature, so anyone who knows a customer's number can write as that customer, and someone who keeps changing the number gets round the limits per number. The daily budget still bounds the money, but they could use it up and leave everyone on keyword rules. A signed webhook is the fix.
+A refused request is not repeated back in the answer. **What these do not stop, while no `WEBHOOK_SECRET` is set:** anyone who knows a customer's number can write as that customer, and someone who keeps changing the number gets round the limits per number. The daily budget still bounds the money, but they could use it up and leave everyone on keyword rules. [Signed messages](#signed-messages) close both.
 
 ## Not a general chatbot
 
@@ -255,7 +276,7 @@ An approver marked `admin` can add a version with a start date. No deploy is nee
 
 ## Assumptions
 
-- The chat channel proves `tenant` and `from`. The webhook is open for review; production would check a signature.
+- The chat channel proves `tenant` and `from`. With `WEBHOOK_SECRET` set only requests signed with it are taken; it is left unset for the review.
 - `seq` increases for each customer of each brand.
 - In the export, slashed dates are day first. A missing status or total is left unknown and goes to a person.
 - One refund per order, for the order's own total. No partial refunds.

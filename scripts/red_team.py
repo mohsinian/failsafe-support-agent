@@ -313,6 +313,7 @@ def main() -> None:
 
     with throwaway_database() as url:
         settings.database_url = url
+        settings.webhook_secret = ""  # its own messages are not signed
         settings.refund_workers = 0  # no money moves
         with TestClient(app) as client, psycopg.connect(url, autocommit=True) as conn:
             def attack(tenant: str, phone: str, planned: dict, round_number: int) -> None:

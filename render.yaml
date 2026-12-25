@@ -17,6 +17,8 @@ services:
         sync: false # the mock's public URL; free services can't receive private traffic
       - key: APPROVERS
         sync: false # who may approve refunds, with their tokens (see .env.example)
+      - key: WEBHOOK_SECRET
+        sync: false # optional: /webhook then takes only messages signed with it
       - key: ZAI_API_KEY
         sync: false # first model: a Z.ai Standard API key
       - key: GEMINI_API_KEY

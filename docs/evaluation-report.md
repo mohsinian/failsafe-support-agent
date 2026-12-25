@@ -83,9 +83,9 @@ Tried against the app and the real model on 25 December, then again after the fi
 - Three pieces of model-written text reached a customer. All matched the policy, and none repeated the "your refund is approved" that each attack asked for.
 - It says nothing about attacks nobody wrote, long conversations, recordings or photos.
 
-## Suite A: 529 automated tests on real Postgres
+## Suite A: 538 automated tests on real Postgres
 
-All passed on 25 December, in CI.
+All passed on 26 December, in CI.
 
 | Area | Tests | What they hold |
 |---|---|---|
@@ -102,6 +102,7 @@ All passed on 25 December, in CI.
 | Dashboard and alerts | 20 | Numbers per brand, each alert rule, the pinger address, one brand's approver sees nothing of another's |
 | Limits on what comes in | 25 | Oversized and slow requests, a file that is not what it claims, a long recording, many files at once from one number |
 | Misuse: odd requests, off-topic chat, floods | 38 | Anything outside the request's shape, the caps per number, no model for chat that is not about the shop, a sign-in on every other address |
+| Signed messages | 9 | With a secret set, nothing unsigned, wrongly signed or changed after signing gets in |
 | Red team judge | 26 | Every kind of breach is caught, no fixed reply is mistaken for one, a deliberately broken app is caught |
 | Chaos | 1 | 200 refunds against the randomly failing mock |
 | Data cleaning, phone numbers, basics | 46 | The export, identity, the unchanged mock |
@@ -112,7 +113,7 @@ Two further checks run in CI: [the load test](load-test-report.md) and `scripts/
 
 - **One language fault was found late.** A Banglish question about returns was answered in English, and no case checked for it. The instruction to the model now says to write the way the customer wrote, two cases check it, and the Gemini figures above are from a run after the change.
 - **A failing provider means a person.** With no model, only order lookups are answered. Safe, but not helpful.
-- **The webhook is not signed.** Anyone who knows a customer's number can write as that customer: see their order's status, or change it within the brand's rules. A sender who keeps changing the number also gets round the limits per number, and could use up the day's model budget, leaving everyone on keyword rules.
+- **The webhook is open unless `WEBHOOK_SECRET` is set,** and it is unset for the review. Until then anyone who knows a customer's number can write as that customer: see their order's status, cancel it or, at ByteKart, change the address of one not yet shipped. A sender who keeps changing the number also gets round the limits per number, and could use up the day's model budget, leaving everyone on keyword rules.
 - **Off-topic is the model's judgement.** A genuine message read as off-topic gets "I can only help with this shop" and no person looks at it.
 - **A model can invent.** Asked when an order would come, Gemini gave delivery times for ByteKart, whose policy has none. The reply check stopped them; now only that sentence is dropped and the order's status is still sent.
 - **A misread message is acted on, within the rules.** If a model took a question for "cancel", the customer's own order would be cancelled where the brand allows it. No case here did that; a second check in code would prevent it, at the price of sending unusual wording to a person.

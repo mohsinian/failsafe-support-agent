@@ -18,7 +18,7 @@ flowchart LR
 
 ## Data isolation
 
-- **Identity comes from the channel, proven.** Each brand's webhook is signed with its own secret. Today the brand and phone in the request body are trusted.
+- **Identity comes from the channel, proven.** Each brand's webhook is signed with its own secret. Today one secret for all brands can be required (`WEBHOOK_SECRET`); without it, the brand and phone in the request body are trusted.
 - **The same three layers.** Code builds a scope of one brand and one phone from that identity; Postgres row-level security allows only those rows; the model is shown only that customer's orders and that brand's policy.
 - **Brand first in every key and partition**, so no query can be written without it, and a large brand can be moved to its own database later.
 - **One brand cannot harm another:** per-brand rate limits and model budgets; approvers sign in through the company's single sign-on and see their own brands.

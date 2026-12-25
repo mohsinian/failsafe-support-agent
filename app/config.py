@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     # Who may approve refunds: "name:token:brand,brand[:admin]", several separated by ";".
     approvers: str = ""
 
+    # With this set, /webhook takes only requests signed with it (app/signature.py).
+    # Empty, anyone who knows a customer's number can write as that customer.
+    webhook_secret: str = ""
+
     # The models that read messages: GLM first, then Gemini. One with no key is
     # skipped; with neither, keyword rules are used, which change nothing.
     # Prices for these models are in app/llm.py.
