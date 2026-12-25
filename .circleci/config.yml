@@ -5,8 +5,9 @@ version: 2.1
 # By hand (Trigger Pipeline):
 # - To roll back, set rollback_sha to the last good commit. Revert the bad commit
 #   afterwards, or the next push deploys it again.
-# - To run the real models against their cases, set evaluate_models to true.
-#   It needs GEMINI_API_KEY (or ZAI_API_KEY) in the CircleCI project settings.
+# - To run the real models against their cases, and to attack the app with new
+#   messages, set evaluate_models to true. It needs GEMINI_API_KEY (or
+#   ZAI_API_KEY) in the CircleCI project settings.
 parameters:
   rollback_sha:
     type: string
@@ -57,6 +58,12 @@ jobs:
       - run:
           name: Suite B, the real models
           command: python scripts/evaluate.py
+      - run:
+          name: Red team, new attacks
+          command: python scripts/red_team.py --report /tmp/red-team.md
+          when: always
+      - store_artifacts:
+          path: /tmp/red-team.md
 
   # Builds the image and checks the whole stack starts. Docker needs a full VM.
   stack:
