@@ -75,7 +75,7 @@ Use a development database, never the live one: a running app pays whatever refu
 .venv\Scripts\python -m pytest
 ```
 
-The database tests need Postgres: with `TEST_DATABASE_URL` or `DATABASE_URL` set they create a database of their own and drop it afterwards, and with neither they are skipped. Against a distant database the whole suite takes about 14 minutes; in CI it takes under one.
+The database tests need Postgres: with `TEST_DATABASE_URL` or `DATABASE_URL` set they create a database of their own and drop it afterwards, and with neither they are skipped. Against a distant database the whole suite takes about 20 minutes; in CI it takes under one.
 
 The crash test kills the app in the middle of paying 60 refunds, three times, and checks that none is paid twice or left unfinished:
 
@@ -150,6 +150,8 @@ Before anything looks at it, the picture is made into a new JPEG no larger than 
 
 | What | Limit | Over it |
 |---|---|---|
+| The request's shape, checked before any work: no unknown field, `seq` a number, `sent_at` with a time zone, text that is not blank, a file that starts as its declared type | strict | 422 |
+| Messages from one number | 20 in 10 minutes, 100 in 24 hours | 429 |
 | A request to `/webhook`, checked before it is read | 4.1 MB | 413 |
 | Any other request | 100 KB | 413 |
 | Typed text | 4,000 characters | 422 |
@@ -161,7 +163,11 @@ Before anything looks at it, the picture is made into a new JPEG no larger than 
 | Files being handled at once | 6; the others wait up to 20 s | 503, safe to send again |
 | Model spend, all brands together | USD 1 a day (`LLM_DAILY_BUDGET_USD`) | keyword rules until midnight |
 
-A refused request is not repeated back in the answer. **What these do not stop:** the webhook has no signature, so someone who keeps changing the number gets round the limit per number. The daily budget still bounds the money, but they could use it up and leave everyone on keyword rules. A signed webhook is the fix.
+A refused request is not repeated back in the answer. **What these do not stop:** the webhook has no signature, so anyone who knows a customer's number can write as that customer, and someone who keeps changing the number gets round the limits per number. The daily budget still bounds the money, but they could use it up and leave everyone on keyword rules. A signed webhook is the fix.
+
+## Not a general chatbot
+
+Replies are fixed sentences, apart from checked policy answers, so the app cannot be talked into writing poems or code. A message that is not about the shop is told what the service can do, and is not put in the human queue. Finding that out costs one model request (about USD 0.0004), except where the answer is free: when a number has no orders, or has sent 3 such messages in the last hour, and nothing in the message mentions the shop, no model is asked. The word list behind that (`SHOP_WORDS` in `app/understanding.py`) is generous on purpose: a customer with orders is never filtered by it on a first message.
 
 ## The models
 
@@ -169,7 +175,7 @@ Set `ZAI_API_KEY` (a Z.ai Standard API key, for GLM-5.3-Flash, asked first) and 
 
 GLM-5.3-Flash needs a paid Z.ai balance. Without one, every message falls through to Gemini. `ZAI_MODEL=glm-4.7-flash` is free, but often too busy to answer.
 
-**What a model does.** It gets the message, today's date, this customer's orders (no phone number) and the brand's policy, and answers with a small JSON form: what is wanted, in which language, which order. It cannot do anything. The code decides from the database and the brand's rules, and picks the order to change from what the customer wrote. A customer sees two kinds of model-written text: an answer to a policy question, sent only if every number in it can be traced to the policy or their orders, and their own voice message written down. What a model says about a photo goes to approvers only.
+**What a model does.** It gets the message, today's date, this customer's orders (no phone number) and the brand's policy, and answers with a small JSON form: what is wanted, in which language, which order. It cannot do anything. The code decides from the database and the brand's rules, and picks the order to change from what the customer wrote. A customer sees two kinds of model-written text: an answer to a policy question, sent only if every number in it can be traced to the policy or their orders, and their own voice message written down. A policy answer that fails that check is replaced by a handover to a person; where it was only an extra sentence after an order's status, it is left out and the status is still sent. What a model says about a photo goes to approvers only.
 
 **When a model fails.** Slow (8 seconds, then 6), down, blocked, cut short or not the shape asked for: the next model is tried. If none answers, one that said it was overloaded is tried once more. With none left, or after `LLM_DAILY_BUDGET_USD` is spent in a day, keyword rules take over. They change nothing: an order can be looked up, and everything else goes to a person, which the reply says. Every request is recorded in `llm_calls` with its tokens, cost and time.
 
