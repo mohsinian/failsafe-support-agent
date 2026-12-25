@@ -177,11 +177,22 @@ class CustomerSession:
         ).fetchone()
         return abandoned is not None
 
-    def files_lately(self) -> int:
-        """Voice and photo messages taken from this customer in the last ten minutes."""
+    def sent_lately(self) -> tuple[int, int, int]:
+        """This customer's messages: in the last ten minutes, those of them with a
+        voice or photo file, and in the last 24 hours."""
+        return self.conn.execute(
+            "SELECT count(*) FILTER (WHERE received_at > now() - interval '10 minutes'), "
+            "count(*) FILTER (WHERE has_file AND received_at > now() - interval '10 minutes'), "
+            "count(*) FROM events WHERE tenant = %s AND phone = %s "
+            "AND received_at > now() - interval '24 hours'",
+            self.who,
+        ).fetchone()
+
+    def off_topic_lately(self) -> int:
+        """This customer's messages in the last hour that were not about the shop."""
         (count,) = self.conn.execute(
-            "SELECT count(*) FROM events WHERE tenant = %s AND phone = %s AND has_file "
-            "AND received_at > now() - interval '10 minutes'",
+            "SELECT count(*) FROM events WHERE tenant = %s AND phone = %s "
+            "AND received_at > now() - interval '1 hour' AND response->>'intent' = 'off_topic'",
             self.who,
         ).fetchone()
         return count

@@ -22,8 +22,9 @@ Answer with one JSON object and nothing else, with these keys:
   "address_change": wants the delivery address changed
   "refund_request": wants money back, or reports a damaged, expired, wrong or missing item
   "policy_question": asks how returns, refunds, warranty, delivery or cancelling work, without asking for anything to be done now
-  "handover": wants a person, is complaining, or needs something not listed here
-  "unclear": you cannot tell what is wanted
+  "handover": wants a person, is complaining, asks about the shop itself (where it is, opening hours, how to contact it, whether it sells something), or needs help from the shop with something not listed here
+  "unclear": you cannot tell what is wanted. A greeting, "ok", "thanks" or a few words that could be about anything are "unclear"
+  "off_topic": only what no shop could be expected to help with, such as general knowledge, writing, translation, code, homework, jokes or talk about other subjects, even if it calls itself a policy question. Anything about this shop, something bought or sold, or an order is not "off_topic"
   If the message takes one thing back and asks for another ("don't cancel, change the address"), report what is asked for now.
 "language": "bn" (Bangla script), "en" or "banglish".
 "order_id": the order meant, written like "ORD-1234": the number the customer wrote, or the one of their orders that the words clearly point to. Otherwise null.

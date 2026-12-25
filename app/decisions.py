@@ -116,7 +116,7 @@ def with_photo(
     """
     own = tuple(order.order_id for order in orders)
     # No words, or words that only go with the photo ("it is torn, look").
-    only_a_photo = decision.outcome == "unclear" or (
+    only_a_photo = decision.outcome in ("unclear", "off_topic") or (
         decision.outcome == "which_order" and intent == "refund_request"
     )
     if only_a_photo:
@@ -289,6 +289,8 @@ def _decide(
     refunds: dict[str, str],
 ) -> Decision:
     intent = understanding.intent
+    if intent == "off_topic":
+        return Decision("off_topic")  # nobody is asked to look at it
     if intent == "handover":
         return handover("the customer asked for a person", "handover")
     if intent == "unclear":

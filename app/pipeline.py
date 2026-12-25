@@ -21,15 +21,22 @@ from app.policies import Policy, PolicyRules, today_in_dhaka
 from app.reply_check import problem_with
 from app.schemas import Event
 from app.scope import CustomerScope, CustomerSession, customer_session
-from app.understanding import CHANGING_INTENTS, KeywordRules, Understander, Understanding
+from app.understanding import (
+    CHANGING_INTENTS, KeywordRules, Understander, Understanding, about_the_shop, guess_language,
+)
 from app.voice import TOO_LONG, Spoken, Transcription
 
 LEASE_SECONDS = 30  # after this, a delivery may take over an unfinished event
 MEDIA_LEASE_SECONDS = 60  # longer: a recording or a photo takes extra requests
 WAIT_SECONDS = 10  # how long a duplicate waits for the first delivery to finish
-# Voice and photo messages cost more than typed ones, so one number gets only so
-# many in ten minutes. Typed messages are not counted.
-MAX_FILES_PER_10_MINUTES = 10
+# Every message can cost a paid model request, so one number gets only so many:
+# nobody can then run up the bill or use up the day's budget for everyone else.
+MAX_MESSAGES_PER_10_MINUTES = 20
+MAX_MESSAGES_PER_DAY = 100
+MAX_FILES_PER_10_MINUTES = 10  # voice and photo messages cost more than typed ones
+# After this many messages in an hour that were not about the shop, a number's
+# messages are read by a model only if they mention something about it.
+OFF_TOPIC_ALLOWED = 3
 
 log = logging.getLogger(__name__)
 
@@ -47,12 +54,13 @@ def handle_event(
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
         with customer_session(scope) as session:
-            if has_file and session.event_state(event.event_id) is None:  # a new message
-                session.lock_conversation()  # so that files sent at once are counted one by one
-                if session.files_lately() >= MAX_FILES_PER_10_MINUTES:
-                    log.warning("too many files from one sender of %s", scope.tenant)
-                    return 429, {"detail": "Too many voice or photo messages from this number. "
-                                           "Please type, or try again later."}
+            if session.event_state(event.event_id) is None:  # looks new
+                session.lock_conversation()  # so that messages sent at once are counted one by one
+                # Looked at again: another delivery of it may have arrived meanwhile.
+                refused = session.event_state(event.event_id) is None and _too_many(session, has_file)
+                if refused:
+                    log.warning("too many messages from one sender of %s", scope.tenant)
+                    return 429, {"detail": refused}
             claimed = session.claim_event(event, lease)
             stored = None if claimed else session.event_state(event.event_id)
             if stored and stored[0] == "done":
@@ -78,6 +86,16 @@ def handle_event(
         raise
 
 
+def _too_many(session: CustomerSession, has_file: bool) -> str | None:
+    """Why this number may not send another message now, or None."""
+    recent, files, today = session.sent_lately()
+    if has_file and files >= MAX_FILES_PER_10_MINUTES:
+        return "Too many voice or photo messages from this number. Please type, or try again later."
+    if recent >= MAX_MESSAGES_PER_10_MINUTES or today >= MAX_MESSAGES_PER_DAY:
+        return "Too many messages from this number. Please try again later."
+    return None
+
+
 def _process(
     scope: CustomerScope, event: Event, understander: Understander, transcriber: Transcription,
     photo_check: PhotoCheck,
@@ -89,12 +107,19 @@ def _process(
         if event.image:
             refunds, photo_counts = session.refunds(), session.photo_counts()
             last_language = session.last_language()
+        keeps_chatting = session.off_topic_lately() >= OFF_TOPIC_ALLOWED
 
     # Outside any transaction: a slow model must not hold locks or connections.
     spoken = transcriber.listen(event.audio) if event.audio else None
     message = spoken.words if spoken else event.text
     if message:
-        understanding, source = _understand(understander, message, orders, policy.text if policy else "")
+        if (not orders or keeps_chatting) and not about_the_shop(message):
+            # Nothing here about the shop, from someone we can do nothing else
+            # for or who keeps chatting: not worth a paid request.
+            understanding = Understanding(intent="off_topic", language=guess_language(message))
+            source = "not_read"
+        else:
+            understanding, source = _understand(understander, message, orders, policy.text if policy else "")
         if spoken and understanding.language == "banglish":
             # Banglish is a way of typing. Someone who spoke Bangla is answered in Bangla.
             understanding = understanding.model_copy(update={"language": "bn"})

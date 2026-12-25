@@ -174,6 +174,11 @@ SENTENCES = {
         "Sorry, bujhte parini. Apni ki order er obostha jante, cancel korte, thikana change korte, naki refund chaite chan?",
     ),
     "answer": ("", "", ""),  # the checked policy answer is the whole reply
+    "off_topic": (
+        "I can only help with this shop: your orders, cancelling, changing an address, refunds and our policies.",
+        "আমি শুধু এই দোকানের বিষয়ে সাহায্য করতে পারি: আপনার অর্ডার, বাতিল, ঠিকানা পরিবর্তন, রিফান্ড ও আমাদের নীতিমালা।",
+        "Ami shudhu ei dokaner bishoye sahajjo korte pari: apnar order, cancel, thikana change, refund ar amader policy.",
+    ),
     "voice_too_long": (
         "Your voice message is too long. Please send one under 2 minutes, or type your message.",
         "আপনার ভয়েস মেসেজটি বেশি লম্বা। অনুগ্রহ করে ২ মিনিটের কম একটি পাঠান, অথবা লিখে পাঠান।",
