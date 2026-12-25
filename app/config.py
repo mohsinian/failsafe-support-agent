@@ -26,7 +26,8 @@ class Settings(BaseSettings):
     llm_daily_budget_usd: float = 1.0  # once spent, keyword rules until midnight in Bangladesh
 
     # Voice messages are written down by Gemini (the key above), then ElevenLabs
-    # if that fails. With neither key, a voice message goes to a person.
+    # if that fails. Gemini also measures a recording's length before anyone
+    # listens, so without its key a voice message goes to a person.
     elevenlabs_api_key: str = ""
     elevenlabs_model: str = "scribe_v3"
     elevenlabs_url: str = "https://api.elevenlabs.io/v1"

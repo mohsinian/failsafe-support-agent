@@ -71,6 +71,8 @@ class ScriptedModels:
         self.answer: dict = {"intent": "order_lookup", "language": "en"}
         self.heard = "where is ORD-1005?"  # what either transcriber writes down
         self.seen = {"shows_item": "yes", "damage": "visible", "seen": "A torn saree."}
+        self.seconds = 36.0  # how long any recording is, as countTokens reports it
+        self.count: list[str] = []  # the script for countTokens: ok, 500 or 503
         self.requests: list[tuple[str, dict, dict]] = []  # (model, headers, body)
         self.delay = 1.0
         self.latency = 0.0  # every answer takes this long, as a real model's would
@@ -82,6 +84,11 @@ class ScriptedModels:
 
             def do_POST(self):
                 sent = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.path.endswith(":countTokens"):  # free, so not in `requests`
+                    step = models.count.pop(0) if models.count else "ok"
+                    if step != "ok":
+                        return self.reply(int(step), {"error": {"code": int(step)}})
+                    return self.reply(200, {"totalTokens": int(models.seconds * 32)})
                 if self.path == "/speech-to-text":  # a form with a file, not JSON
                     name, script, body = "elevenlabs", models.elevenlabs, sent
                 elif self.path == "/chat/completions":

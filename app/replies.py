@@ -174,6 +174,11 @@ SENTENCES = {
         "Sorry, bujhte parini. Apni ki order er obostha jante, cancel korte, thikana change korte, naki refund chaite chan?",
     ),
     "answer": ("", "", ""),  # the checked policy answer is the whole reply
+    "voice_too_long": (
+        "Your voice message is too long. Please send one under 2 minutes, or type your message.",
+        "আপনার ভয়েস মেসেজটি বেশি লম্বা। অনুগ্রহ করে ২ মিনিটের কম একটি পাঠান, অথবা লিখে পাঠান।",
+        "Apnar voice message ta beshi lomba. Doya kore 2 minute er kom ekta pathan, othoba likhe pathan.",
+    ),
     "voice_unheard": (
         "We could not understand your voice message. Please type it. Our team has been told, and a person will contact you on this number.",
         "আপনার ভয়েস মেসেজটি আমরা বুঝতে পারিনি। অনুগ্রহ করে লিখে পাঠান। আমাদের টিমকে জানানো হয়েছে, একজন কর্মী এই নম্বরে আপনার সাথে যোগাযোগ করবেন।",

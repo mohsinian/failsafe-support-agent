@@ -12,20 +12,24 @@ What makes this safe to repeat and to interrupt:
 import contextlib
 import logging
 import time
+from dataclasses import replace
 
 from app import replies
 from app.decisions import Decision, decide, handover, order_for_photo, with_photo
-from app.photos import PhotoCheck, Received
+from app.photos import MAX_PHOTOS_PER_ORDER, PhotoCheck, Received
 from app.policies import Policy, PolicyRules, today_in_dhaka
 from app.reply_check import problem_with
 from app.schemas import Event
 from app.scope import CustomerScope, CustomerSession, customer_session
 from app.understanding import CHANGING_INTENTS, KeywordRules, Understander, Understanding
-from app.voice import Spoken, Transcription
+from app.voice import TOO_LONG, Spoken, Transcription
 
 LEASE_SECONDS = 30  # after this, a delivery may take over an unfinished event
 MEDIA_LEASE_SECONDS = 60  # longer: a recording or a photo takes extra requests
 WAIT_SECONDS = 10  # how long a duplicate waits for the first delivery to finish
+# Voice and photo messages cost more than typed ones, so one number gets only so
+# many in ten minutes. Typed messages are not counted.
+MAX_FILES_PER_10_MINUTES = 10
 
 log = logging.getLogger(__name__)
 
@@ -38,10 +42,17 @@ def handle_event(
     if scope is None:
         return 422, {"detail": "`from` is not a Bangladeshi mobile number"}
 
-    lease = MEDIA_LEASE_SECONDS if event.audio or event.image else LEASE_SECONDS
+    has_file = bool(event.audio or event.image)
+    lease = MEDIA_LEASE_SECONDS if has_file else LEASE_SECONDS
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
         with customer_session(scope) as session:
+            if has_file and session.event_state(event.event_id) is None:  # a new message
+                session.lock_conversation()  # so that files sent at once are counted one by one
+                if session.files_lately() >= MAX_FILES_PER_10_MINUTES:
+                    log.warning("too many files from one sender of %s", scope.tenant)
+                    return 429, {"detail": "Too many voice or photo messages from this number. "
+                                           "Please type, or try again later."}
             claimed = session.claim_event(event, lease)
             stored = None if claimed else session.event_state(event.event_id)
             if stored and stored[0] == "done":
@@ -88,8 +99,9 @@ def _process(
             # Banglish is a way of typing. Someone who spoke Bangla is answered in Bangla.
             understanding = understanding.model_copy(update={"language": "bn"})
     elif spoken:
-        # A voice message nobody could write down. There is nothing to read.
-        understanding, source = Understanding(intent="handover", language="bn"), "nobody"
+        # A voice message nobody wrote down. There is nothing to read.
+        intent = "unclear" if spoken.refused == TOO_LONG else "handover"
+        understanding, source = Understanding(intent=intent, language="bn"), "nobody"
     else:
         # A photo with no words.
         understanding = Understanding(intent="unclear", language=last_language or "bn")
@@ -145,8 +157,11 @@ def _act(
     last_seq = session.lock_conversation()
     orders = session.orders()  # read again: nothing else can change them now
 
-    if spoken and not message:
-        decision = handover("a voice message could not be written down", "voice_unheard")
+    if spoken and spoken.refused == TOO_LONG:
+        decision = Decision("voice_too_long")  # the customer can send a shorter one: no person needed
+    elif spoken and not message:
+        why = f" ({spoken.refused})" if spoken.refused else ""
+        decision = handover(f"a voice message could not be written down{why}", "voice_unheard")
     elif understanding.intent in CHANGING_INTENTS and event.seq <= last_seq:
         decision = Decision("superseded", understanding.intent, "superseded")
     else:
@@ -165,6 +180,10 @@ def _act(
             answer = understanding.policy_answer
 
     if photo:
+        # Counted again now that this customer's other messages are waiting:
+        # photos sent at the same moment would each have seen room for one more.
+        if photo.jpeg and session.photo_counts().get(photo.order_id, 0) >= MAX_PHOTOS_PER_ORDER:
+            photo = replace(photo, jpeg=None, problem="photo_limit")
         decision = with_photo(
             decision, understanding.intent, photo.order_id, photo.problem, orders, session.refunds()
         )
@@ -209,6 +228,8 @@ def _act(
     if spoken:
         # The audit log cannot be changed afterwards: what was heard is kept here.
         inputs |= {"heard": spoken.words, "heard_by": spoken.heard_by, "recording": spoken.recording}
+        if spoken.refused:
+            inputs["not_transcribed"] = spoken.refused
     if photo:
         inputs |= {"photo": photo.record, "photo_order": photo.order_id, "photo_check": photo.summary()}
     session.audit(event.event_id, decision.action, decision.status, inputs, version, refund_id)

@@ -156,13 +156,13 @@ class CustomerSession:
         """True if this request now owns the event: it is new, or its lease ran out."""
         new = self.conn.execute(
             """
-            INSERT INTO events (tenant, event_id, phone, seq, sent_at, text, lease_until)
-            VALUES (%s, %s, %s, %s, %s, %s, now() + make_interval(secs => %s))
+            INSERT INTO events (tenant, event_id, phone, seq, sent_at, text, has_file, lease_until)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, now() + make_interval(secs => %s))
             ON CONFLICT (tenant, event_id) DO NOTHING
             RETURNING event_id
             """,
             (self.scope.tenant, event.event_id, self.scope.phone, event.seq,
-             event.sent_at, event.text, lease_seconds),
+             event.sent_at, event.text, bool(event.audio or event.image), lease_seconds),
         ).fetchone()
         if new:
             return True
@@ -176,6 +176,15 @@ class CustomerSession:
             (lease_seconds, *self.who, event.event_id),
         ).fetchone()
         return abandoned is not None
+
+    def files_lately(self) -> int:
+        """Voice and photo messages taken from this customer in the last ten minutes."""
+        (count,) = self.conn.execute(
+            "SELECT count(*) FROM events WHERE tenant = %s AND phone = %s AND has_file "
+            "AND received_at > now() - interval '10 minutes'",
+            self.who,
+        ).fetchone()
+        return count
 
     def event_state(self, event_id: str, lock: bool = False) -> tuple[str, dict | None] | None:
         """(state, stored response), or None if this customer has no such event."""

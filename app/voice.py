@@ -22,6 +22,11 @@ from app.schemas import Audio
 log = logging.getLogger(__name__)
 
 MAX_TRANSCRIPT = 4000  # the same cap as a typed message
+# A recording is billed by how long it is, not by its size, and 1 MB of
+# compressed silence lasts hours. So the length is measured before anyone listens.
+MAX_SECONDS = 120
+GEMINI_TOKENS_PER_SECOND = 32  # how Gemini counts sound
+TOO_LONG, NOT_MEASURED = "it is too long", "its length could not be checked"
 ELEVENLABS_USD_PER_HOUR = Decimal("0.20")  # their price page, 24 December 2026
 
 PROMPT = """Write down what is said in this customer's voice message, as JSON: {"transcript": "..."}.
@@ -62,6 +67,24 @@ class GeminiEar(llm.Gemini):
         cost = llm.token_cost(self.model, input_tokens, cached, output_tokens)
         latency_ms = round((time.monotonic() - started) * 1000)
         return words, ModelCall(self.name, self.model, input_tokens, output_tokens, cost, latency_ms, result)
+
+    def measure(self, audio: bytes, mime_type: str) -> tuple[float | None, ModelCall | None]:
+        """(seconds, None), or (None, the failed request). Gemini's token count
+        is free, and it is exactly what would be billed: a file that claims to be
+        short cannot fool it."""
+        started = time.monotonic()
+        url = f"{self.url}/models/{self.model}:countTokens"
+        try:
+            body = {"contents": self._body(audio, mime_type)["contents"]}
+            data = llm.post(url, self.timeout, headers={"x-goog-api-key": self.key}, json=body)
+            return int(data["totalTokens"]) / GEMINI_TOKENS_PER_SECOND, None
+        except ModelFailed as error:
+            why = str(error)
+        except BAD_ANSWER:
+            why = NOT_WHAT_WE_ASKED
+        latency_ms = round((time.monotonic() - started) * 1000)
+        result = f"could not measure a recording: {why}"
+        return None, ModelCall(self.name, self.model, 0, 0, Decimal(0), latency_ms, result)
 
     def _body(self, audio: bytes, mime_type: str) -> dict:
         # Gemini's list of types has no mp4 name for what phones record.
@@ -135,6 +158,7 @@ class Spoken:
     words: str  # "" if nobody could write it down
     heard_by: str | None
     recording: str  # for the audit log: type, size and fingerprint
+    refused: str | None = None  # TOO_LONG or NOT_MEASURED: nobody was asked to listen
 
 
 class Transcription:
@@ -148,12 +172,30 @@ class Transcription:
         content = audio.content()
         fingerprint = hashlib.sha256(content).hexdigest()
         recording = f"{audio.mime_type}, {len(content)} bytes, sha256 {fingerprint}"
-        ears = self.ears
+        ears, refused = self.ears, None
         if ears and llm.budget_spent():
             log.warning("the daily model budget is used up, so nothing is transcribed")
             ears = []
+        if ears:
+            refused = self._refusal(content, audio.mime_type)
+            if refused:
+                log.warning("a voice message was not sent to be transcribed: %s", refused)
+                ears = []
         ear, words = llm.first_answer(ears, lambda e: self._try(e, content, audio.mime_type), self.calls)
-        return Spoken(words or "", ear.model if ear else None, recording)
+        return Spoken(words or "", ear.model if ear else None, recording, refused)
+
+    def _refusal(self, content: bytes, mime_type: str) -> str | None:
+        """Why nobody may be asked to listen, or None. Without a measure of the
+        length nothing is sent, so this needs a Gemini key."""
+        gemini = next((ear for ear in self.ears if isinstance(ear, GeminiEar)), None)
+        if gemini is None:
+            return NOT_MEASURED
+        for _ in range(2):  # one retry: a passing error should not cost a person's time
+            seconds, failed = gemini.measure(content, mime_type)
+            if failed is None:
+                return TOO_LONG if seconds > MAX_SECONDS else None
+            self.calls.append(failed)
+        return NOT_MEASURED
 
     def _try(self, ear, content: bytes, mime_type: str) -> str:
         words, call = ear.hear(content, mime_type)
