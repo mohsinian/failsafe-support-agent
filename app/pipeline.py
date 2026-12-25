@@ -196,13 +196,15 @@ def _act(
         decision = handover("no model was available to read the message", "handover")
 
     # A policy answer (alone, or after an order's status) is model-written text.
-    answer = ""
+    answer, blocked = "", None
     if decision.outcome in ("answer", "order_status") and understanding.policy_answer:
-        problem = problem_with(understanding.policy_answer, orders, policy.text if policy else "", rules)
-        if problem:
-            decision = handover(f"policy answer blocked: it {problem}", "handover")
-        else:
+        blocked = problem_with(understanding.policy_answer, orders, policy.text if policy else "", rules)
+        if not blocked:
             answer = understanding.policy_answer
+        elif decision.outcome == "answer":
+            decision = handover(f"policy answer blocked: it {blocked}", "handover")
+        # After an order's status, the extra sentence is only left out: the status
+        # comes from our own data, so no person is needed to give it.
 
     if photo:
         # Counted again now that this customer's other messages are waiting:
@@ -250,6 +252,8 @@ def _act(
         "handover_reason": decision.handover_reason,
         "refund_reason": decision.refund.reason if decision.refund else None,
     }
+    if blocked:
+        inputs["answer_blocked"] = blocked
     if spoken:
         # The audit log cannot be changed afterwards: what was heard is kept here.
         inputs |= {"heard": spoken.words, "heard_by": spoken.heard_by, "recording": spoken.recording}

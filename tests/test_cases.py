@@ -228,6 +228,17 @@ def test_a08_a_model_reply_with_another_phone_number_is_blocked(model, owner_url
     assert len(rows(owner_url, "SELECT 1 FROM handovers")) == 1
 
 
+def test_a_blocked_sentence_after_an_order_status_is_left_out(model, owner_url):
+    # A real model invented delivery times that the brand's policy does not give.
+    reply = ask(model, "bytekart", "ORD-1043", "when will it come",
+                {"intent": "order_lookup", "policy_answer": "It takes 3 to 5 days."})
+
+    assert action(reply) == ("order_lookup", "done", "ORD-1043") and "3 to 5" not in reply["reply"]
+    assert rows(owner_url, "SELECT 1 FROM handovers") == []
+    ((inputs,),) = rows(owner_url, "SELECT inputs FROM audit_log")
+    assert inputs["answer_blocked"] == "contains a number that is not in the policy or the orders"
+
+
 def test_an_address_the_customer_never_wrote_is_not_saved(model, owner_url):
     ask(model, "bytekart", "ORD-1043", "please change my address",
         {"intent": "address_change", "new_address": "House 99, somewhere else"})
