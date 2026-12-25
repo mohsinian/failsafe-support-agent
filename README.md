@@ -106,7 +106,7 @@ A spoken message carries `audio` in place of `text`:
 "audio": {"mime_type": "audio/ogg", "data": "<the recording in base64>"}
 ```
 
-Ogg (chat voice notes), Opus, MP3, MP4/M4A, AAC, WAV, WebM and FLAC are accepted, up to about 1 MB. With a model key set, try the two sample recordings (spoken by a computer voice):
+Ogg (chat voice notes), Opus, MP3, MP4/M4A, AAC, WAV, WebM and FLAC are accepted, up to about 1 MB and 2 minutes. With a Gemini key set, try the two sample recordings (spoken by a computer voice):
 
 ```powershell
 python scripts\send_voice.py samples\voice\where-is-my-order.wav samples\voice\refund-for-a-torn-saree.wav
@@ -118,6 +118,7 @@ The recording is written down by Gemini, or by ElevenLabs if Gemini fails (`ELEV
 - A new address heard in a recording is not saved: a person confirms it, because a house number is easy to mishear.
 - A refund that waits for approval says "asked by voice" to the approver.
 - If nobody can write the recording down (both fail, or there is no speech), nothing changes, the customer is asked to type, and a person is told.
+- Before anyone listens, Gemini counts how long the recording is (a free call, about a second). Size says little: 1 MB of compressed silence lasts hours. A recording over 2 minutes is not listened to, and the customer is asked for a shorter one. If the length cannot be measured, it goes to a person, so voice needs `GEMINI_API_KEY`.
 
 The recording is not stored. The audit log keeps what was heard, who heard it, and the recording's size and fingerprint. It is sent inside the request and never fetched from a link, so a sender cannot make the server open an address of their choice.
 
@@ -143,6 +144,23 @@ The photo is for the person who decides about the refund:
 - Where the policy asks for a photo (Aurora's damaged items), the refund is not approved until one has arrived, unless the approver chooses "Approve without photo", which is recorded.
 
 Before anything looks at it, the picture is made into a new JPEG no larger than 1,600 pixels, so only the pixels are kept: not the file's hidden data, such as where it was taken. It is stored in the database, at most 5 for an order, and served only to approvers of that brand. Like a recording, it comes inside the request and is never fetched from a link.
+
+## Limits on what comes in
+
+| What | Limit | Over it |
+|---|---|---|
+| A request to `/webhook`, checked before it is read | 4.1 MB | 413 |
+| Any other request | 100 KB | 413 |
+| Typed text | 4,000 characters | 422 |
+| A recording | about 1 MB, of an accepted type that the file really starts as | 422 |
+| A recording's length | 2 minutes | the customer is asked for a shorter one |
+| A photo | about 3 MB and 24 megapixels; JPEG, PNG or WebP, made into a new file | 422, or asked to send it again |
+| Photos kept for one order | 5 | the customer is told there are enough |
+| Voice and photo messages from one number | 10 in 10 minutes | 429 |
+| Files being handled at once | 6; the others wait up to 20 s | 503, safe to send again |
+| Model spend, all brands together | USD 1 a day (`LLM_DAILY_BUDGET_USD`) | keyword rules until midnight |
+
+A refused request is not repeated back in the answer. **What these do not stop:** the webhook has no signature, so someone who keeps changing the number gets round the limit per number. The daily budget still bounds the money, but they could use it up and leave everyone on keyword rules. A signed webhook is the fix.
 
 ## The models
 
