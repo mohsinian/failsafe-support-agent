@@ -277,7 +277,7 @@ def test_a_photo_cannot_be_put_on_another_customers_order(server, owner_url):
 def test_a_photo_that_cannot_be_opened_is_asked_for_again(server, owner_url):
     ask_refund(server)
 
-    reply = send(seq=2, content=b"<html>not a picture</html>")
+    reply = send(seq=2, content=b"\xff\xd8\xff" + b"0" * 50)  # begins like a picture, but is not one
 
     assert "could not open your photo" in reply["reply"] and reply["action"]["type"] == "handover"
     assert rows(owner_url, "SELECT reason FROM handovers") == [("a photo could not be opened",)]

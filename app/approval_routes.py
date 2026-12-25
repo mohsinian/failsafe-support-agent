@@ -15,7 +15,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from app import refunds
 from app.approvers import Approver, current_approver
@@ -30,8 +30,10 @@ PAGE_HEADERS = {"X-Frame-Options": "DENY", "Cache-Control": "no-store"}
 
 
 class DecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     decision: Decision
-    without_photo: bool = False  # approve although the policy's photo has not arrived
+    without_photo: StrictBool = False  # approve although the policy's photo has not arrived
 
 
 def _already(refund: dict) -> str:
