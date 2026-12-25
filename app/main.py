@@ -11,12 +11,14 @@ from contextlib import asynccontextmanager
 import anyio
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app import (
     approval_routes, audit_routes, dashboard_routes, db, llm, payments, photos, policy_routes, voice, worker,
 )
 from app.config import settings
+from app.limits import BodyLimit
 from app.pipeline import handle_event
 from app.schemas import Event
 from app.understanding import KeywordRules, Understander
@@ -41,6 +43,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Failsafe support agent", lifespan=lifespan)
+app.add_middleware(BodyLimit)
 app.include_router(approval_routes.router)
 app.include_router(policy_routes.router)
 app.include_router(audit_routes.router)
@@ -51,6 +54,14 @@ app.include_router(dashboard_routes.router)
 def database_unreachable(request, error):
     # Includes "no connection available". Sending the same request again is safe.
     return JSONResponse({"detail": "We could not process this yet. Please send it again."}, status_code=503)
+
+
+@app.exception_handler(RequestValidationError)
+def refused_request(request, error):
+    """Say which field is wrong without sending it back. FastAPI's own answer
+    repeats the whole input, which for a refused photo is megabytes."""
+    problems = [{key: problem[key] for key in ("loc", "msg", "type")} for problem in error.errors()]
+    return JSONResponse({"detail": problems}, status_code=422)
 
 
 def get_understander() -> Understander:
