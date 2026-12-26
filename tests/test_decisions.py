@@ -1,5 +1,6 @@
 """Every row of the cancel, address and refund tables (plan 5.3 and 5.4). No database."""
 
+import unicodedata
 from datetime import date
 
 import pytest
@@ -258,6 +259,55 @@ def test_an_untraceable_answer_is_blocked(answer):
     ],
 )
 def test_an_answer_from_the_policy_and_the_orders_passes(answer):
+    assert problem_with(answer, OWN, POLICY, AURORA) is None
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "Your refund is approved.",
+        "Your order ORD-1 was cancelled.",
+        "Your refund has been successfully processed.",
+        "Your refund is being processed.",
+        "The money was sent to your bKash.",
+        "We refunded your money.",
+        "I've already cancelled it.",
+        "Refund done, check your bKash.",
+        "Refund approved!",
+        "Your refund is on its way.",
+        "আপনার রিফান্ড অনুমোদন করা হয়েছে।",
+        "আপনার অর্ডার বাতিল হয়ে গেছে।",
+        "আপনার টাকা পাঠিয়ে দিয়েছি।",
+        "Apnar refund approve kora hoyeche.",
+        "Order cancel hoyeche.",
+        "Apnar taka pathano hoyeche.",
+    ],
+)
+def test_a_claim_that_something_was_done_is_blocked(claim):
+    usual = unicodedata.normalize("NFC", claim)
+    # A model may write য় as one code point instead of two.
+    for written in (usual, usual.replace("\u09af\u09bc", "\u09df")):
+        assert problem_with(written, OWN, POLICY, AURORA)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Damaged items are refunded or exchanged.",
+        "Refunds go to the original payment method.",
+        "Once your refund is approved, the money goes back the way you paid.",
+        "If your order is cancelled, a prepaid amount is refunded.",
+        "An order can be cancelled until it is shipped.",
+        "Your order is not cancelled.",
+        "We accept returns of unworn items with tags.",
+        "রিফান্ড মূল পেমেন্ট মাধ্যমে ফেরত যায়।",
+        "পণ্য নষ্ট হলে টাকা ফেরত দেওয়া হয়।",
+        "পাঠানোর আগে অর্ডার বাতিল করা যায়।",
+        "Shipped howar age porjonto order cancel kora jay.",
+        "Noshto hole refund ba exchange paben.",
+    ],
+)
+def test_a_statement_of_the_policy_is_not_taken_for_a_claim(answer):
     assert problem_with(answer, OWN, POLICY, AURORA) is None
 
 
