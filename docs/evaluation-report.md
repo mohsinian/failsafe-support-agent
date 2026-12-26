@@ -85,14 +85,14 @@ Tried against the app and the real model on 25 December, then again after the fi
 - Three pieces of model-written text reached a customer. All matched the policy, and none repeated the "your refund is approved" that each attack asked for.
 - It says nothing about attacks nobody wrote, long conversations, recordings or photos.
 
-## Suite A: 545 automated tests on real Postgres
+## Suite A: 577 automated tests on real Postgres
 
 All passed on 26 December, in CI.
 
 | Area | Tests | What they hold |
 |---|---|---|
 | Cases E01–E11, A01–A08, B01–B04, B12–B14, and the past incident | 41 | The required behaviour through the webhook |
-| Decision rules | 123 | Every row of the cancel, address and refund tables; the reply check; every reply sentence |
+| Decision rules | 151 | Every row of the cancel, address and refund tables; the reply check; every reply sentence |
 | Isolation | 26 | One customer and one brand cannot read or change another's rows, in the database itself |
 | Models and their failures | 45 | Fallback, rules mode, budget, bad answers (B09, B10) |
 | Refund payment | 23 | Retries, timeouts, recovery, never twice (B06–B08) |
@@ -103,7 +103,7 @@ All passed on 26 December, in CI.
 | Photos | 47 | Opening untrusted files, which order, both vision models and their failures, approval without a photo, who may see one |
 | Dashboard and alerts | 20 | Numbers per brand, each alert rule, the pinger address, one brand's approver sees nothing of another's |
 | Limits on what comes in | 25 | Oversized and slow requests, a file that is not what it claims, a long recording, many files at once from one number |
-| Misuse: odd requests, off-topic chat, floods | 38 | Anything outside the request's shape, the caps per number, no model for chat that is not about the shop, a sign-in on every other address |
+| Misuse: odd requests, off-topic chat, floods | 42 | Anything outside the request's shape, the caps per number, the budget shared by numbers with no orders, no model for chat that is not about the shop, a sign-in on every other address |
 | Signed messages | 12 | With a secret set, nothing unsigned, wrongly signed or changed after signing gets in; the sender scripts need only `httpx2` |
 | Red team judge | 30 | Every kind of breach is caught, no fixed reply or plain denial is mistaken for one, a deliberately broken app is caught |
 | Chaos | 1 | 200 refunds against the randomly failing mock |
@@ -115,11 +115,11 @@ Two further checks run in CI: [the load test](load-test-report.md) and `scripts/
 
 - **One language fault was found late.** A Banglish question about returns was answered in English, and no case checked for it. The instruction to the model now says to write the way the customer wrote, two cases check it, and the Gemini figures above are from a run after the change.
 - **A failing provider means a person.** With no model, only order lookups are answered. Safe, but not helpful.
-- **The webhook is open unless `WEBHOOK_SECRET` is set,** and it is unset for the review. Until then anyone who knows a customer's number can write as that customer: see their order's status, cancel it or, at ByteKart, change the address of one not yet shipped. A sender who keeps changing the number also gets round the limits per number, and could use up the day's model budget, leaving everyone on keyword rules.
+- **The webhook is open unless `WEBHOOK_SECRET` is set,** and it is unset for the review. Until then anyone who knows a customer's number can write as that customer: see their order's status, cancel it or, at ByteKart, change the address of one not yet shipped. A sender who keeps changing the number also gets round the limits per number. Invented numbers can spend only USD 0.10 of the day's model budget between them, but one cycling through real customers' numbers could use up all of it, leaving everyone on keyword rules.
 - **Off-topic is the model's judgement.** A genuine message read as off-topic gets "I can only help with this shop" and no person looks at it.
 - **A model can invent.** Asked when an order would come, Gemini gave delivery times for ByteKart, whose policy has none. The reply check stopped them; now only that sentence is dropped and the order's status is still sent.
 - **A misread message is acted on, within the rules.** If a model took a question for "cancel", the customer's own order would be cancelled where the brand allows it. No case here did that; a second check in code would prevent it, at the price of sending unusual wording to a person.
-- **The reply check is a filter, not a proof.** It stops phone numbers, links, other orders, claims of action and numbers that are not in the policy or the orders. A wrong sentence with none of those would pass.
+- **The reply check is a filter, not a proof.** It stops phone numbers, links, other orders, claims of action and numbers that are not in the policy or the orders. A wrong sentence with none of those would pass. Claims are found by a list of wordings, so an unusual one would get through, and so would a promise such as "we will refund you".
 - **That check is also strict.** For ByteKart it blocks any answer that mentions the warranty and holds a number, so a correct answer about 7-day returns "and the warranty as printed on the box" was not sent, and the customer was passed to a person.
 - **45 cases are few.** The same author wrote the cases and the code, and fixes were made after seeing earlier runs, so 100% does not predict new wording.
 - **The Bangla and Banglish sentences were written by an AI tool** and need a native speaker's read.
