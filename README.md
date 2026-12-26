@@ -200,8 +200,9 @@ Before anything looks at it, the picture is made into a new JPEG no larger than 
 | Voice and photo messages from one number | 10 in 10 minutes | 429 |
 | Files being handled at once | 6; the others wait up to 20 s | 503, safe to send again |
 | Model spend, all brands together | USD 1 a day (`LLM_DAILY_BUDGET_USD`) | keyword rules until midnight |
+| Of that, on all numbers with no orders together | USD 0.10 a day (`LLM_NO_ORDERS_BUDGET_USD`) | for those numbers only: keyword rules, and recordings are not transcribed |
 
-A refused request is not repeated back in the answer. **What these do not stop, while no `WEBHOOK_SECRET` is set:** anyone who knows a customer's number can write as that customer, and someone who keeps changing the number gets round the limits per number. The daily budget still bounds the money, but they could use it up and leave everyone on keyword rules. [Signed messages](#signed-messages) close both.
+A refused request is not repeated back in the answer. **What these do not stop, while no `WEBHOOK_SECRET` is set:** anyone who knows a customer's number can write as that customer, and someone who keeps changing the number gets round the limits per number. Invented numbers can spend only their own small part of the budget. A sender who cycles through many real customers' numbers (the sample ones are public) could still use up the day's budget and leave everyone on keyword rules. [Signed messages](#signed-messages) close both.
 
 ## Not a general chatbot
 

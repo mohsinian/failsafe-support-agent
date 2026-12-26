@@ -14,7 +14,7 @@ import logging
 import time
 from dataclasses import replace
 
-from app import replies
+from app import llm, replies
 from app.decisions import Decision, decide, handover, order_for_photo, with_photo
 from app.photos import MAX_PHOTOS_PER_ORDER, PhotoCheck, Received
 from app.policies import Policy, PolicyRules, today_in_dhaka
@@ -29,8 +29,9 @@ from app.voice import TOO_LONG, Spoken, Transcription
 LEASE_SECONDS = 30  # after this, a delivery may take over an unfinished event
 MEDIA_LEASE_SECONDS = 60  # longer: a recording or a photo takes extra requests
 WAIT_SECONDS = 10  # how long a duplicate waits for the first delivery to finish
-# Every message can cost a paid model request, so one number gets only so many:
-# nobody can then run up the bill or use up the day's budget for everyone else.
+# Every message can cost a paid model request, so one number gets only so many.
+# Changing the number gets round this: numbers with no orders also share a budget
+# (llm.no_orders_budget_spent), and only WEBHOOK_SECRET stops invented senders.
 MAX_MESSAGES_PER_10_MINUTES = 20
 MAX_MESSAGES_PER_DAY = 100
 MAX_FILES_PER_10_MINUTES = 10  # voice and photo messages cost more than typed ones
@@ -108,6 +109,11 @@ def _process(
             refunds, photo_counts = session.refunds(), session.photo_counts()
             last_language = session.last_language()
         keeps_chatting = session.off_topic_lately() >= OFF_TOPIC_ALLOWED
+
+    if not orders and llm.no_orders_budget_spent():
+        # Keyword rules only, and nothing is transcribed. Customers are not affected.
+        log.warning("numbers with no orders have used their part of the model budget")
+        understander, transcriber = KeywordRules(), Transcription([])
 
     # Outside any transaction: a slow model must not hold locks or connections.
     spoken = transcriber.listen(event.audio) if event.audio else None

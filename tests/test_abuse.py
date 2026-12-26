@@ -13,11 +13,13 @@ import pytest
 from pydantic import ValidationError
 
 from app import pipeline
+from app.config import settings
 from app.approval_routes import DecisionBody
 from app.decisions import Decision, with_photo
 from app.main import app
 from app.replies import SENTENCES
 from app.understanding import Understanding, about_the_shop
+from tests.conftest import reset_data
 from tests.test_cases import ORDERS, client, rows
 
 CUSTOMER = ORDERS["bytekart", "ORD-1005"].phone
@@ -184,3 +186,54 @@ def test_one_number_can_send_only_so_many_messages_a_day(read, owner_url, hours_
         )
 
     assert post(1).status_code == status
+
+# Anyone can invent a number with no orders, so together they get only a small
+# part of the day's model budget.
+
+
+@pytest.fixture
+def paid(model_server, app_pool, owner_url, monkeypatch):
+    """The real model code against a stand-in, with a part that one reading spends."""
+    reset_data(owner_url)
+    monkeypatch.setattr(settings, "llm_no_orders_budget_usd", 0.0001)  # a reading costs 0.000176
+    return model_server
+
+
+def stranger(number):
+    return f"+88017000000{number:02d}"
+
+
+def test_invented_numbers_stop_reaching_the_models_once_their_part_is_spent(paid):
+    replies = [post(n, sender=stranger(n)).json() for n in range(1, 6)]
+
+    assert len(paid.requests) == 1
+    assert all(reply["reply"] for reply in replies)  # each is still answered
+
+
+def test_a_customer_with_orders_is_read_as_before(paid):
+    post(1, sender=stranger(1))
+    paid.requests.clear()
+
+    post(2, sender=CUSTOMER)
+
+    assert len(paid.requests) == 1
+
+
+def test_what_customers_spend_is_not_counted_against_that_part(paid):
+    post(1, sender=CUSTOMER)
+    paid.requests.clear()
+
+    post(2, sender=stranger(2))
+
+    assert len(paid.requests) == 1
+
+
+def test_a_strangers_recording_is_not_listened_to_once_the_part_is_spent(paid):
+    post(1, sender=stranger(1))
+    paid.requests.clear()
+    recording = {"mime_type": "audio/ogg", "data": base64.b64encode(b"OggS" + bytes(20)).decode()}
+
+    reply = client.post("/webhook", json=message(2, "", stranger(2), audio=recording)).json()
+
+    assert paid.requests == []
+    assert reply["action"]["type"] == "handover"

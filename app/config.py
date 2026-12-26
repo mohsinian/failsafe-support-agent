@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     gemini_url: str = "https://generativelanguage.googleapis.com/v1beta"
     gemini_timeout_seconds: float = 6
     llm_daily_budget_usd: float = 1.0  # once spent, keyword rules until midnight in Bangladesh
+    # Of that, what all numbers with no orders may spend together. Anyone can invent
+    # a number, so without this one script could spend the day's budget for everyone.
+    llm_no_orders_budget_usd: float = 0.1
 
     # Voice messages are written down by Gemini (the key above), then ElevenLabs
     # if that fails. Gemini also measures a recording's length before anyone

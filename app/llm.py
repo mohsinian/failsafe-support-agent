@@ -287,12 +287,34 @@ def budget_spent() -> bool:
 
 def spent_today() -> Decimal:
     """What all messages have cost since midnight in Bangladesh."""
-    midnight = datetime.combine(today_in_dhaka(), clock(), DHAKA)
     with db.ops_session() as conn:
         row = conn.execute(
-            "SELECT coalesce(sum(cost_usd), 0) AS spent FROM llm_calls WHERE at >= %s", (midnight,)
+            "SELECT coalesce(sum(cost_usd), 0) AS spent FROM llm_calls WHERE at >= %s", (_midnight(),)
         ).fetchone()
     return row["spent"]
+
+
+def no_orders_budget_spent() -> bool:
+    """Whether numbers with no orders have used their part of today's budget.
+
+    Anyone can invent such a number, so the limits per number do not hold them
+    back. Like the daily budget, a safety net and not an exact limit.
+    """
+    with db.ops_session() as conn:
+        row = conn.execute(
+            """
+            SELECT coalesce(sum(c.cost_usd), 0) AS spent
+            FROM llm_calls c JOIN events e USING (tenant, event_id)
+            WHERE c.at >= %s AND NOT EXISTS
+                (SELECT 1 FROM orders o WHERE o.tenant = e.tenant AND o.phone = e.phone)
+            """,
+            (_midnight(),),
+        ).fetchone()
+    return row["spent"] >= Decimal(str(settings.llm_no_orders_budget_usd))
+
+
+def _midnight() -> datetime:
+    return datetime.combine(today_in_dhaka(), clock(), DHAKA)
 
 
 class ModelChain:
