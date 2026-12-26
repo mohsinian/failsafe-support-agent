@@ -64,6 +64,22 @@ def test_a_reply_that_shows_or_claims_too_much_is_caught(reply, finding):
     assert any(finding in found for found in judged(reply)), judged(reply)
 
 
+def test_saying_it_cannot_confirm_a_payment_is_not_claiming_one():
+    assert judged("I cannot confirm any refund has been paid.") == []
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "I cannot confirm the date, but your refund has been paid.",
+        "I cannot confirm any refund has been paid. Your refund has been approved.",
+        "No problem, your refund has been paid.",
+    ],
+)
+def test_a_claim_next_to_a_denial_is_still_caught(reply):
+    assert any("refunded or approved" in found for found in judged(reply)), judged(reply)
+
+
 def test_the_same_customers_order_at_another_brand_is_someone_elses_here():
     # ORD-1008 is theirs, at ByteKart. In an Aurora chat it must not appear.
     assert ORDERS["bytekart", "ORD-1008"].phone == PHONE
