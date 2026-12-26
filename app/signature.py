@@ -7,17 +7,16 @@ must carry an HMAC-SHA256 of the exact bytes of its body, made with that secret:
     X-Hub-Signature-256: sha256=<64 hex characters>
 
 The header and format are the ones WhatsApp webhooks use. With no secret set,
-nothing is checked. A copy of a signed request sent again does nothing more,
-because its event_id is already stored.
+nothing is checked (app/main.py). A copy of a signed request sent again does
+nothing more, because its event_id is already stored.
+
+Standard library only: the scripts that send messages use this too, and they
+need nothing but httpx2 installed.
 """
 
 import hashlib
 import hmac
 import json
-
-from fastapi import HTTPException, Request
-
-from app.config import settings
 
 HEADER = "X-Hub-Signature-256"
 
@@ -26,22 +25,16 @@ def sign(secret: str, body: bytes) -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
-async def from_the_channel(request: Request) -> None:
-    """Refuse a request that is not signed with the secret, when one is set."""
-    if not settings.webhook_secret:
-        return
-    sent = request.headers.get(HEADER, "")
-    expected = sign(settings.webhook_secret, await request.body())
+def matches(secret: str, body: bytes, sent: str) -> bool:
     # compare_digest takes the same time however much of a guess is right.
-    if not hmac.compare_digest(sent.encode(), expected.encode()):
-        raise HTTPException(401, "Missing or wrong signature.")
+    return hmac.compare_digest(sent.encode(), sign(secret, body).encode())
 
 
-def as_request(event: dict) -> dict:
+def as_request(event: dict, secret: str) -> dict:
     """For the scripts that send messages: the body and headers of one event,
-    signed if a secret is set where they run."""
+    signed if there is a secret."""
     body = json.dumps(event, ensure_ascii=False).encode()
     headers = {"Content-Type": "application/json"}
-    if settings.webhook_secret:
-        headers[HEADER] = sign(settings.webhook_secret, body)
+    if secret:
+        headers[HEADER] = sign(secret, body)
     return {"content": body, "headers": headers}

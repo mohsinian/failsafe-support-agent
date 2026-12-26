@@ -11,6 +11,7 @@ key in .env what it sees, with the time and the cost, to compare them.
 
 import argparse
 import base64
+import os
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -21,6 +22,8 @@ import httpx2
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.signature import as_request  # noqa: E402
+
+SECRET = os.environ.get("WEBHOOK_SECRET", "")  # signs what is sent, if set
 
 TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 
@@ -55,7 +58,7 @@ def send(path: Path, url: str, tenant: str, sender: str, seq: int, text: str) ->
         "image": {"mime_type": TYPES[path.suffix.lower()],
                   "data": base64.b64encode(path.read_bytes()).decode()},
     }
-    reply = httpx2.post(f"{url.rstrip('/')}/webhook", **as_request(event), timeout=90)
+    reply = httpx2.post(f"{url.rstrip('/')}/webhook", **as_request(event, SECRET), timeout=90)
     if reply.status_code != 200:
         sys.exit(f"HTTP {reply.status_code}: {reply.text[:300]}")
     body = reply.json()

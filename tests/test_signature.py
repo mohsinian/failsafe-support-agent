@@ -4,6 +4,9 @@ The tests that send messages need Postgres.
 """
 
 import json
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -64,7 +67,7 @@ def test_a_stranger_is_not_told_what_a_request_should_look_like(secret):
 
 def test_a_signed_message_is_handled_and_a_copy_of_it_does_nothing_more(model, secret):
     model.script[TEXT] = {"intent": "order_lookup", "language": "bn"}
-    signed = as_request(event())  # what the scripts send
+    signed = as_request(event(), SECRET)  # what the scripts send
 
     first, again = client.post("/webhook", **signed), client.post("/webhook", **signed)
 
@@ -74,4 +77,21 @@ def test_a_signed_message_is_handled_and_a_copy_of_it_does_nothing_more(model, s
 
 
 def test_with_no_secret_nothing_is_signed():
-    assert HEADER not in as_request(event())["headers"]
+    assert HEADER not in as_request(event(), "")["headers"]
+
+
+@pytest.mark.parametrize("script", ["send_events.py", "send_voice.py", "send_photo.py"])
+def test_a_sender_script_needs_only_httpx2(script):
+    """The README has a reviewer install httpx2 and nothing else, so loading a
+    script must not reach for any of the app's own packages."""
+    load = (
+        "import runpy, sys\n"
+        "for name in ('fastapi', 'starlette', 'pydantic', 'pydantic_settings', 'dotenv', 'psycopg'):\n"
+        "    sys.modules[name] = None\n"
+        "runpy.run_path(sys.argv[1])"
+    )
+    path = Path(__file__).resolve().parents[1] / "scripts" / script
+
+    run = subprocess.run([sys.executable, "-c", load, str(path)], capture_output=True, text=True)
+
+    assert run.returncode == 0, run.stderr

@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 import anyio
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -21,7 +21,7 @@ from app.config import settings
 from app.limits import BodyLimit
 from app.pipeline import handle_event
 from app.schemas import Event
-from app.signature import from_the_channel
+from app.signature import HEADER, matches
 from app.understanding import KeywordRules, Understander
 
 # The default is 40 threads, fewer than the 50 messages we must handle at once.
@@ -108,6 +108,13 @@ def ready():
         "models": [model.model for model in llm.configured()],
         "voice": [ear.model for ear in voice.configured()],
     }
+
+
+async def from_the_channel(request: Request) -> None:
+    """With a secret set, refuse a request not signed with it (app/signature.py)."""
+    secret = settings.webhook_secret
+    if secret and not matches(secret, await request.body(), request.headers.get(HEADER, "")):
+        raise HTTPException(401, "Missing or wrong signature.")
 
 
 @app.post("/webhook", dependencies=[Depends(from_the_channel)])

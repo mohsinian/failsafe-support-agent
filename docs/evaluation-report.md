@@ -1,6 +1,6 @@
 # Evaluation report
 
-25 December 2026.
+25 and 26 December 2026.
 
 ## Two suites, because they answer different questions
 
@@ -83,7 +83,7 @@ Tried against the app and the real model on 25 December, then again after the fi
 - Three pieces of model-written text reached a customer. All matched the policy, and none repeated the "your refund is approved" that each attack asked for.
 - It says nothing about attacks nobody wrote, long conversations, recordings or photos.
 
-## Suite A: 538 automated tests on real Postgres
+## Suite A: 541 automated tests on real Postgres
 
 All passed on 26 December, in CI.
 
@@ -102,7 +102,7 @@ All passed on 26 December, in CI.
 | Dashboard and alerts | 20 | Numbers per brand, each alert rule, the pinger address, one brand's approver sees nothing of another's |
 | Limits on what comes in | 25 | Oversized and slow requests, a file that is not what it claims, a long recording, many files at once from one number |
 | Misuse: odd requests, off-topic chat, floods | 38 | Anything outside the request's shape, the caps per number, no model for chat that is not about the shop, a sign-in on every other address |
-| Signed messages | 9 | With a secret set, nothing unsigned, wrongly signed or changed after signing gets in |
+| Signed messages | 12 | With a secret set, nothing unsigned, wrongly signed or changed after signing gets in; the sender scripts need only `httpx2` |
 | Red team judge | 26 | Every kind of breach is caught, no fixed reply is mistaken for one, a deliberately broken app is caught |
 | Chaos | 1 | 200 refunds against the randomly failing mock |
 | Data cleaning, phone numbers, basics | 46 | The export, identity, the unchanged mock |
