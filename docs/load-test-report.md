@@ -35,7 +35,7 @@ The same checks passed in CI and on a PC.
 | Told "still working, send again" (202) / "send it again" (503) | 0 / 0 | 7 / 0 |
 | Time to pay all 100 refunds after approval | 103 s | 73 s |
 
-Each reply includes the stand-in model's 1 second, so with the database next to the app the service itself adds about 0.14 s at the median. The target was a reply within 8 seconds at the 95th percentile; a real model adds its own time (5.6 s at the 95th percentile for Gemini, in the evaluation run).
+Each reply includes the stand-in model's 1 second, so with the database next to the app the service itself adds about 0.14 s at the median. The target was a reply within 8 seconds at the 95th percentile; a real model adds its own time (3.6 s at the 95th percentile for Gemini, in the evaluation run).
 
 The second column is **not** what a deployment would show. It is here because it shows the first limit: a message takes a few dozen queries, so at about 65 ms each it holds a database connection for seconds, and 50 messages queue for the 10 connections. Not the threads (100), and not the model. The time to pay depends mostly on how often the mock happens to answer late.
 

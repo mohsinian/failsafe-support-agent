@@ -6,6 +6,23 @@ A customer support agent for a retail group with three brands. It answers order 
 
 The principle: **the model only understands; code decides and acts; the database enforces.**
 
+## Live
+
+| What | Address |
+|---|---|
+| The app: `/webhook`, `/approvals`, `/audit`, `/dashboard` | https://failsafe-support-agent.onrender.com |
+| The payment mock | https://failsafe-payments-mock.onrender.com/refunds |
+
+The approver sign-in for the live app is sent with the submission email, not kept here. The services run on a free plan and sleep after 15 minutes without traffic, so a first request can take about a minute.
+
+To send the sample messages to it (needs Python with `pip install httpx2`):
+
+```powershell
+python scripts\send_events.py https://failsafe-support-agent.onrender.com
+```
+
+A message whose `event_id` the app has already seen gets the stored reply, marked `duplicate`, so a second run changes nothing.
+
 ## Documents
 
 | Document | What it holds |
@@ -109,7 +126,7 @@ The sender adds one header, an HMAC-SHA256 of the exact bytes of the body, in th
 X-Hub-Signature-256: sha256=<64 hex characters>
 ```
 
-`send_events.py`, `send_voice.py` and `send_photo.py` (in `scripts`) sign by themselves when `WEBHOOK_SECRET` is set where they run. By hand, from PowerShell:
+`send_events.py`, `send_voice.py` and `send_photo.py` (in `scripts`) sign by themselves when the `WEBHOOK_SECRET` environment variable is set in their terminal. By hand, from PowerShell:
 
 ```powershell
 $body = [IO.File]::ReadAllBytes("$PWD\message.json")
